@@ -248,11 +248,24 @@ const Workout = (() => {
         await DB.del('sets', s.id);
       }
       await DB.del('workouts', current.workoutId);
+      // Rebuild exercise_history pour chaque exercice touché
       const remainingSets = await DB.getAll('sets');
-      const activeExIds = new Set(remainingSets.map(s => s.exerciseId));
       for (const exId of deletedExIds) {
-        if (!activeExIds.has(exId)) {
+        const exSets = remainingSets
+          .filter(s => s.exerciseId === exId)
+          .sort((a, b) => b.date.localeCompare(a.date));
+        if (!exSets.length) {
           await DB.del('exercise_history', exId);
+        } else {
+          // Retrouve les sets du dernier workout pour cet exercice
+          const lastWorkoutId = exSets[0].workoutId;
+          const lastSets = exSets.filter(s => s.workoutId === lastWorkoutId)
+            .sort((a, b) => a.setIndex - b.setIndex);
+          await DB.put('exercise_history', {
+            exerciseId: exId,
+            lastDate: lastSets[0].date,
+            lastSets,
+          });
         }
       }
     }
