@@ -202,8 +202,11 @@ function buildAnatomySvg(muscles) {
   wrap.innerHTML = ANATOMY_SVG.trim();
   const svg = wrap.firstChild;
   if (muscles && muscles.length) {
-    muscles.forEach(m => {
-      svg.querySelectorAll(`[data-muscle="${m}"]`).forEach(el => el.classList.add('active'));
+    muscles.forEach((m, i) => {
+      const level = i === 0 ? 'primary' : i <= 1 ? 'secondary' : 'tertiary';
+      svg.querySelectorAll(`[data-muscle="${m}"]`).forEach(el => {
+        el.classList.add('active', level);
+      });
     });
   }
   return svg;

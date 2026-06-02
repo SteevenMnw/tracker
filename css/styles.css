@@ -362,7 +362,9 @@ body {
 .anatomy .muscles ellipse,
 .anatomy .muscles rect,
 .anatomy .muscles path { fill: transparent; transition: fill 0.3s ease; }
-.anatomy .muscles .active { fill: var(--accent); opacity: 0.88; filter: drop-shadow(0 0 4px rgba(229, 53, 53, 0.3)); }
+.anatomy .muscles .active.primary { fill: var(--accent); opacity: 1; filter: drop-shadow(0 0 6px rgba(229, 53, 53, 0.5)); }
+.anatomy .muscles .active.secondary { fill: var(--accent); opacity: 0.55; filter: drop-shadow(0 0 3px rgba(229, 53, 53, 0.2)); }
+.anatomy .muscles .active.tertiary { fill: var(--accent); opacity: 0.3; }
 
 .exercise-right { min-width: 0; }
 .last-session { font-size: 13px; margin-bottom: 8px; }
@@ -536,7 +538,6 @@ body {
   display: none;
   flex-direction: column;
   overflow-y: auto;
-  padding-top: env(safe-area-inset-top);
   padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }
 .modal.open {
@@ -554,6 +555,7 @@ body {
   justify-content: space-between;
   align-items: center;
   padding: 14px 20px;
+  padding-top: calc(14px + env(safe-area-inset-top));
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -616,6 +618,27 @@ body {
 .timer-controls .btn {
   touch-action: manipulation;
 }
+
+/* Mini timer flottant */
+#mini-timer {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 16px;
+  background: var(--gradient-primary);
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 20px;
+  font-size: 18px;
+  font-weight: 700;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  z-index: 250;
+  display: none;
+  cursor: pointer;
+  box-shadow: 0 4px 16px var(--glow);
+  animation: fadeIn 0.2s ease;
+}
+#mini-timer.show { display: block; }
 
 .workout-header { margin-bottom: 20px; }
 .workout-header h2 { margin: 0 0 4px; font-size: 22px; font-weight: 800; }
@@ -1163,12 +1186,16 @@ body.flash::after {
 /* =========================================================================
    SESSION CARDS — enhanced layout
    ========================================================================= */
-.session-title-row {
+.session-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   margin-bottom: 6px;
+}
+.session-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
 }
 .session-type-badge {
   display: inline-flex;

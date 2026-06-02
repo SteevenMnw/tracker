@@ -106,6 +106,8 @@ const App = (() => {
       document.getElementById('finish-modal').classList.remove('open');
     });
     document.getElementById('timer-skip').addEventListener('click', () => Workout.cancelTimer());
+    document.getElementById('timer-minimize').addEventListener('click', () => Workout.minimizeTimer());
+    document.getElementById('mini-timer').addEventListener('click', () => Workout.expandTimer());
     document.getElementById('timer-plus').addEventListener('click', () => Workout.adjustTimer(15));
     document.getElementById('timer-minus').addEventListener('click', () => Workout.adjustTimer(-15));
     document.getElementById('workout-abort').addEventListener('click', async () => {
@@ -181,8 +183,19 @@ const App = (() => {
       </div>
     `;
 
-    for (const [sid, session] of Object.entries(allSessions)) {
+    const pinnedIds = await DB.getSetting('pinned_sessions', []);
+    const hiddenIds = await DB.getSetting('hidden_sessions', []);
+    const sessionEntries = Object.entries(allSessions)
+      .filter(([sid]) => !hiddenIds.includes(sid))
+      .sort((a, b) => {
+      const aPinned = pinnedIds.includes(a[0]) ? 0 : 1;
+      const bPinned = pinnedIds.includes(b[0]) ? 0 : 1;
+      return aPinned - bPinned;
+    });
+
+    for (const [sid, session] of sessionEntries) {
       const isCustom = sid.startsWith('custom_');
+      const isPinned = pinnedIds.includes(sid);
       const exCount = session.exercises.length;
       const avgRest = exCount ? Math.round(session.exercises.reduce((a, e) => a + (e.rest || 0), 0) / exCount) : 0;
       const restLabel = avgRest >= 60 ? Math.round(avgRest / 60) + ' min' : avgRest + 's';
@@ -202,16 +215,15 @@ const App = (() => {
 
       html += `
         <div class="card session-card" data-stagger>
-          <div class="session-card-head">
-            <div>
-              <div class="session-title-row">
-                <span class="session-type-badge session-type-${focusType}">${focusType === 'force' ? '🏋️ Force' : '🔥 Volume'}</span>
-                ${isCustom ? `<button class="btn btn-tiny btn-ghost session-delete" data-sid="${sid}" title="Supprimer">🗑️</button>` : ''}
-              </div>
-              <h2>${session.name}</h2>
-              ${session.focus ? `<p class="muted small">${session.focus}</p>` : ''}
+          <div class="session-top-row">
+            <span class="session-type-badge session-type-${focusType}">${focusType === 'force' ? '🏋️ Force' : '🔥 Volume'}</span>
+            <div class="session-actions">
+              <button class="btn btn-tiny btn-ghost session-pin" data-sid="${sid}" title="${isPinned ? 'Désépingler' : 'Épingler'}">${isPinned ? '🔒' : '🔓'}</button>
+              ${!isPinned ? `<button class="btn btn-tiny btn-ghost session-delete" data-sid="${sid}" title="Supprimer">🗑️</button>` : ''}
             </div>
           </div>
+          <h2 style="margin:0 0 2px;font-size:19px;font-weight:700;">${session.name}</h2>
+          ${session.focus ? `<p class="muted small">${session.focus}</p>` : ''}
           <div class="session-tags">
             ${muscleLabels.map(m => `<span class="tag">${m}</span>`).join('')}
           </div>
@@ -269,9 +281,33 @@ const App = (() => {
               await DB.del('exercise_history', exId);
             }
           }
-          await Program.deleteCustomSession(sid);
+          if (sid.startsWith('custom_')) {
+            await Program.deleteCustomSession(sid);
+          } else {
+            const hidden = await DB.getSetting('hidden_sessions', []);
+            if (!hidden.includes(sid)) {
+              hidden.push(sid);
+              await DB.setSetting('hidden_sessions', hidden);
+            }
+          }
+          const pins = await DB.getSetting('pinned_sessions', []);
+          await DB.setSetting('pinned_sessions', pins.filter(p => p !== sid));
           renderSessions();
         }
+      });
+    });
+    root.querySelectorAll('.session-pin').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const sid = btn.dataset.sid;
+        const pins = await DB.getSetting('pinned_sessions', []);
+        if (pins.includes(sid)) {
+          await DB.setSetting('pinned_sessions', pins.filter(p => p !== sid));
+        } else {
+          pins.push(sid);
+          await DB.setSetting('pinned_sessions', pins);
+        }
+        renderSessions();
       });
     });
     document.getElementById('create-session-btn').addEventListener('click', () => openCreateSession());
@@ -316,6 +352,9 @@ const App = (() => {
         </label>
         <label>Description courte
           <input type="text" id="cs-focus" placeholder="Ex: Pecs, épaules, triceps">
+        </label>
+        <label>Repos entre exercices (sec)
+          <input type="number" id="cs-rest-between" value="150" min="0" step="15" inputmode="numeric">
         </label>
         <h3>Exercices</h3>
         <div id="cs-exercises"></div>
@@ -364,7 +403,8 @@ const App = (() => {
 
       if (!exercises.length) { alert('Ajoute au moins un exercice.'); return; }
 
-      const session = { id: Program.generateId(), name, focus, exercises };
+      const restBetween = parseInt(document.getElementById('cs-rest-between').value) || 150;
+      const session = { id: Program.generateId(), name, focus, exercises, restBetweenExercises: restBetween };
       await Program.saveCustomSession(session);
       modal.classList.remove('open');
       renderSessions();
@@ -830,8 +870,7 @@ const App = (() => {
     const allSets = await DB.getAll('sets');
 
     const totalVol = allSets.reduce((a, s) => a + (s.weight * s.reps), 0);
-    const prs = await Stats.getPRTable();
-    const bestPR = prs.length ? prs[0] : null;
+    const totalSets = allSets.length;
 
     const exerciseButtons = recordedExercises.length
       ? recordedExercises.map(ex =>
@@ -852,8 +891,8 @@ const App = (() => {
           <span class="kpi-label">Volume total</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-value">${bestPR ? bestPR.estimate1RM : '—'}</span>
-          <span class="kpi-label">Meilleur 1RM</span>
+          <span class="kpi-value">${totalSets}</span>
+          <span class="kpi-label">Sets totaux</span>
         </div>
       </div>
 
@@ -880,10 +919,6 @@ const App = (() => {
         <div class="chart-wrap" style="height:160px"><canvas id="chart-sleep"></canvas></div>
       </section>
 
-      <section class="card">
-        <h3>🏆 Personal Records</h3>
-        <div id="pr-table"></div>
-      </section>
     `;
 
     destroyCharts();
@@ -901,8 +936,6 @@ const App = (() => {
     await renderActivityChart();
     await renderChartBodyweight();
     await renderChartSleep();
-    await renderPRTable();
-
     setTimeout(() => {
       Object.values(charts).forEach(c => { try { c.resize(); } catch (e) {} });
     }, 100);
@@ -1047,21 +1080,6 @@ const App = (() => {
     const canvas = document.getElementById(canvasId);
     if (canvas) canvas.replaceWith(Object.assign(document.createElement('div'),
       { innerHTML: '<div class="empty-state"><p class="empty-state-icon">📊</p><p>Pas encore de données.</p></div>', className: '' }).firstChild);
-  }
-
-  async function renderPRTable() {
-    const root = document.getElementById('pr-table');
-    const rows = await Stats.getPRTable();
-    if (!rows.length) { root.innerHTML = '<div class="empty-state"><p class="empty-state-icon">🏆</p><p>Pas encore de PR.</p></div>'; return; }
-    root.innerHTML = `<table class="pr-table">
-      <thead><tr><th>Exercice</th><th>Top</th><th>1RM est.</th><th>Date</th></tr></thead>
-      <tbody>${rows.map((r, i) => `<tr>
-        <td>${i === 0 ? '🥇 ' : i === 1 ? '🥈 ' : i === 2 ? '🥉 ' : ''}${r.name}</td>
-        <td>${r.bestWeight} × ${r.bestReps}</td>
-        <td><strong>${r.estimate1RM} kg</strong></td>
-        <td class="small muted">${r.date}</td>
-      </tr>`).join('')}</tbody>
-    </table>`;
   }
 
   function chartOptions({ xType, stacked, beginAtZero = true } = {}) {
@@ -1328,7 +1346,7 @@ const App = (() => {
         <button class="btn btn-danger btn-block" id="reset" style="margin-top:8px;">⚠️ Reset complet</button>
       </section>
       <section class="card center">
-        <p class="muted small">Tracker Muscu · 100% offline · v3.1</p>
+        <p class="muted small">Tracker Muscu · 100% offline · v3.2</p>
       </section>
     `;
 

@@ -7,6 +7,7 @@ const SESSIONS = {
     id: 'upper_a',
     name: 'Upper A — Force',
     focus: 'Force-orienté : pecs, dos, épaules lourds',
+    restBetweenExercises: 150,
     exercises: [
       {
         id: 'bench_press',
@@ -63,6 +64,7 @@ const SESSIONS = {
     id: 'lower_a',
     name: 'Lower A — Force',
     focus: 'Force-orienté : quads, dos bas',
+    restBetweenExercises: 150,
     exercises: [
       {
         id: 'back_squat',
@@ -119,6 +121,7 @@ const SESSIONS = {
     id: 'upper_b',
     name: 'Upper B — Volume',
     focus: 'Volume-orienté : bras, épaules, dos en isolation',
+    restBetweenExercises: 150,
     exercises: [
       {
         id: 'incline_db_press',
@@ -192,6 +195,7 @@ const SESSIONS = {
     id: 'lower_b',
     name: 'Lower B — Volume',
     focus: 'Volume-orienté : ischios, fessiers, mollets',
+    restBetweenExercises: 150,
     exercises: [
       {
         id: 'leg_press_high',

@@ -32,6 +32,18 @@ const Workout = (() => {
     if (timerInterval) clearInterval(timerInterval);
     timerInterval = null;
     document.getElementById('timer-modal').classList.remove('open');
+    document.getElementById('mini-timer').classList.remove('show');
+  }
+
+  function minimizeTimer() {
+    document.getElementById('timer-modal').classList.remove('open');
+    document.getElementById('mini-timer').classList.add('show');
+  }
+
+  function expandTimer() {
+    if (!timerInterval) return;
+    document.getElementById('mini-timer').classList.remove('show');
+    document.getElementById('timer-modal').classList.add('open');
   }
 
   async function finishTimer() {
@@ -48,7 +60,10 @@ const Workout = (() => {
     const remaining = Math.max(0, Math.round((timerEndsAt - Date.now()) / 1000));
     const m = Math.floor(remaining / 60);
     const s = remaining % 60;
-    document.getElementById('timer-display').textContent = `${m}:${String(s).padStart(2, '0')}`;
+    const txt = `${m}:${String(s).padStart(2, '0')}`;
+    document.getElementById('timer-display').textContent = txt;
+    const mini = document.getElementById('mini-timer-text');
+    if (mini) mini.textContent = txt;
   }
 
   function playBeep() {
@@ -78,6 +93,18 @@ const Workout = (() => {
     setTimeout(() => document.body.classList.remove('flash'), 400);
   }
 
+  // Reprend le timer quand l'app revient au premier plan
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && timerInterval) {
+      const remaining = Math.max(0, Math.round((timerEndsAt - Date.now()) / 1000));
+      if (remaining <= 0) {
+        finishTimer();
+      } else {
+        updateTimerDisplay();
+      }
+    }
+  });
+
   // ---- Démarrage / fin de séance ----
   async function startSession(sessionId) {
     const allSessions = await Program.getAllSessions();
@@ -101,6 +128,7 @@ const Workout = (() => {
       sessionId,
       sessionName: session.name,
       exercises,
+      restBetweenExercises: session.restBetweenExercises || 150,
       startedAt: new Date().toISOString(),
       completedSets: [],
     };
@@ -196,6 +224,7 @@ const Workout = (() => {
       sessionId: workout.sessionId,
       sessionName: workout.sessionName,
       exercises,
+      restBetweenExercises: session.restBetweenExercises || 150,
       startedAt: workout.date,
       completedSets: existingSets.map(s => ({ ...s })),
     };
@@ -421,11 +450,15 @@ const Workout = (() => {
       row.classList.add('done');
       inputs.forEach(i => i.disabled = true);
       btn.textContent = '✓ ok';
-      const totalSets = current.exercises.reduce((a, e) => a + (e.sets || 0), 0);
-      if (current.completedSets.length >= totalSets) {
+      const totalSetsAll = current.exercises.reduce((a, e) => a + (e.sets || 0), 0);
+      if (current.completedSets.length >= totalSetsAll) {
         checkAllSetsCompleted();
       } else {
-        startTimer(ex.rest);
+        const isLastSetOfExercise = setIndex === ex.sets - 1;
+        const restTime = isLastSetOfExercise
+          ? (current.restBetweenExercises || 150)
+          : ex.rest;
+        startTimer(restTime);
       }
     });
     return row;
@@ -479,6 +512,8 @@ const Workout = (() => {
     startTimer,
     adjustTimer,
     cancelTimer,
+    minimizeTimer,
+    expandTimer,
     finishTimer,
     isActive: () => current !== null,
   };
