@@ -1969,3 +1969,15 @@ label.ed-note input { width: 100%; padding: 9px 10px; font-size: 14px; }
 .drop-tag { font-size: 15px; font-weight: 700; }
 .row-del { width: 32px; height: 32px; border: 1px solid var(--border); background: var(--bg-sunken); color: var(--danger); border-radius: 9px; }
 .row-del svg { width: 16px; height: 16px; color: var(--danger); }
+
+/* v4.5 : salles de sport */
+.gym-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 10px; }
+.gym-filter button { flex: 1 1 auto; min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-sunken); color: var(--text-muted); font: 600 13px Inter, sans-serif; cursor: pointer; white-space: nowrap; }
+.gym-filter button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.gym-chips { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 3px; }
+.gym-chips:empty { display: none; }
+.gym-chip { font: 600 10.5px Inter, sans-serif; padding: 2px 7px; border-radius: 999px; background: var(--bg-sunken); color: var(--text-muted); border: 1px solid var(--border); }
+.gym-chip.gym-bf { color: #FFB000; border-color: rgba(255, 176, 0, .35); }
+.gym-chip.gym-fp { color: #4FC3F7; border-color: rgba(79, 195, 247, .35); }
+.gym-chip.partial { border-style: dashed; opacity: .8; }
+.gym-warn { color: var(--warning, #FFB000); }

@@ -42,6 +42,7 @@ const Editor = (() => {
   function pickExercise({ title = 'Choisir un exercice', exclude = [], suggestions = [] } = {}) {
     return new Promise(async resolve => {
       const allExercises = await Exercises.getFullCatalog();
+      let gym = await DB.getSetting('myGym', 'all');
       const overlay = document.createElement('div');
       overlay.className = 'picker-overlay';
       overlay.innerHTML = `
@@ -51,6 +52,10 @@ const Editor = (() => {
             <button type="button" class="icon-btn picker-close" aria-label="Fermer">${Icons.x}</button>
           </div>
           <input type="search" class="picker-search" placeholder="Rechercher un exercice…" aria-label="Rechercher">
+          <div class="gym-filter" role="group" aria-label="Salle de sport">
+            <button type="button" data-gym="all">Toutes les salles</button>
+            ${Object.entries(Exercises.GYMS).map(([k, v]) => `<button type="button" data-gym="${k}">${v}</button>`).join('')}
+          </div>
           <div class="picker-list"></div>
           <div class="picker-footer">
             <button type="button" class="btn btn-ghost btn-block picker-create">+ Créer un nouvel exercice</button>
@@ -66,11 +71,21 @@ const Editor = (() => {
         <button type="button" class="picker-item" data-id="${ex.id}">
           <span class="picker-item-name">${ex.name}</span>
           <span class="picker-item-muscles">${(ex.muscles || []).slice(0, 3).map(label).join(' · ')}${ex.equipment ? ' · ' + (EQUIP_LABELS[ex.equipment] || '') : ''}</span>
+          <span class="gym-chips">${Exercises.gymChips(ex)}</span>
         </button>`;
+      const inGym = e => gym === 'all' || Exercises.gymAvail(e, gym) !== 0;
+      const syncGym = () => overlay.querySelectorAll('.gym-filter button').forEach(b => b.classList.toggle('active', b.dataset.gym === gym));
+      overlay.querySelector('.gym-filter').addEventListener('click', e => {
+        const b = e.target.closest('[data-gym]');
+        if (!b) return;
+        gym = b.dataset.gym;
+        syncGym();
+        render(searchEl.value);
+      });
 
       function render(filter = '') {
         const q = filter.trim().toLowerCase();
-        const visible = allExercises.filter(e => !exclude.includes(e.id) && e.name.toLowerCase().includes(q));
+        const visible = allExercises.filter(e => !exclude.includes(e.id) && inGym(e) && e.name.toLowerCase().includes(q));
         let html = '';
         if (!q && suggestions.length) {
           const sug = suggestions.filter(s => !exclude.includes(s.id));
@@ -85,6 +100,7 @@ const Editor = (() => {
           done(allExercises.find(e => e.id === btn.dataset.id) || null);
         }));
       }
+      syncGym();
       render();
       searchEl.addEventListener('input', () => render(searchEl.value));
       overlay.querySelector('.picker-close').addEventListener('click', () => done(null));
@@ -159,7 +175,8 @@ const Editor = (() => {
       note: prev.note || '',
       isCompound: !!(ex.isCompound ?? prev.isCompound),
       ezBarOnly: !!(ex.ezBarOnly ?? prev.ezBarOnly),
-      perSide: !!(ex.perSide ?? prev.perSide),
+      perSide: prev.perSideSet ? !!prev.perSide : !!(ex.perSide || prev.perSide),
+      ...(prev.perSideSet ? { perSideSet: true } : {}),
       isTime: !!(ex.isTime ?? prev.isTime),
       alternatives: prev.alternatives || [],
     };
@@ -333,7 +350,7 @@ const Editor = (() => {
           cmap[ex.id] = ex;
           // Garde séries/reps/repos ; l'ancien exercice devient un remplacement possible
           const alts = [cur.id, ...(cur.alternatives || [])].filter(id => id !== ex.id);
-          state.exercises[i] = toSessionExercise(ex, { ...cur, name: ex.name, muscles: ex.muscles, alternatives: alts, note: '' });
+          state.exercises[i] = toSessionExercise(ex, { ...cur, name: ex.name, muscles: ex.muscles, alternatives: alts, note: '', perSide: undefined, perSideSet: undefined });
           render();
         }
         return;

@@ -16,6 +16,15 @@ const EXERCISE_CATALOG = [
   { id: 'dips_bodyweight', name: 'Dips au poids du corps', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'bodyweight' },
   { id: 'pushups', name: 'Pompes', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'bodyweight' },
   { id: 'machine_chest_press', name: 'Chest press (machine)', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'machine' },
+  { id: 'dips_assisted', name: 'Dips assistés (machine)', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'machine' },
+  { id: 'incline_chest_press_machine', name: 'Chest press incliné (machine)', muscles: ['pectorals', 'front_delts', 'triceps'], isCompound: true, category: 'Pectoraux', equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'iso_chest_press', name: 'Chest press iso-latéral (Hammer Strength)', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'iso_incline_press', name: 'Développé incliné iso-latéral (Hammer Strength)', muscles: ['pectorals', 'front_delts', 'triceps'], isCompound: true, category: 'Pectoraux', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'iso_decline_press', name: 'Développé décliné iso-latéral (Hammer Strength)', muscles: ['pectorals', 'triceps'], isCompound: true, category: 'Pectoraux', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'smith_bench', name: 'Développé couché Smith machine', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'machine' },
+  { id: 'smith_incline', name: 'Développé incliné Smith machine', muscles: ['pectorals', 'front_delts', 'triceps'], isCompound: true, category: 'Pectoraux', equipment: 'machine' },
+  { id: 'cable_fly_mid', name: 'Écartés poulie à mi-hauteur', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'cable' },
+  { id: 'db_fly', name: 'Écartés haltères', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'dumbbell' },
 
   // === DOS ===
   { id: 'barbell_row', name: 'Rowing barre buste penché', muscles: ['mid_back', 'lats', 'rear_delts', 'biceps'], isCompound: true, category: 'Dos', equipment: 'barbell' },
@@ -25,26 +34,43 @@ const EXERCISE_CATALOG = [
   { id: 'close_grip_pulldown', name: 'Tirage poulie haute prise serrée', muscles: ['lats', 'biceps', 'mid_back'], isCompound: true, category: 'Dos', equipment: 'cable' },
   { id: 'pullups', name: 'Tractions pronation', muscles: ['lats', 'biceps', 'mid_back'], isCompound: true, category: 'Dos', equipment: 'bodyweight' },
   { id: 'chinups', name: 'Tractions supination', muscles: ['lats', 'biceps', 'mid_back'], isCompound: true, category: 'Dos', equipment: 'bodyweight' },
-  { id: 'db_row', name: 'Rowing haltère un bras', muscles: ['lats', 'mid_back', 'rear_delts', 'biceps'], isCompound: true, category: 'Dos', equipment: 'dumbbell' },
-  { id: 'tbar_row', name: 'T-bar row', muscles: ['mid_back', 'lats', 'rear_delts'], isCompound: true, category: 'Dos', equipment: 'barbell' },
+  { id: 'db_row', name: 'Rowing haltère un bras', muscles: ['lats', 'mid_back', 'rear_delts', 'biceps'], isCompound: true, category: 'Dos', perSide: true, equipment: 'dumbbell' },
+  { id: 'tbar_row', name: 'T-bar row', muscles: ['mid_back', 'lats', 'rear_delts'], isCompound: true, category: 'Dos', equipment: 'barbell', gyms: { bf: 1 } },
   { id: 'seated_row_machine', name: 'Rowing assis (machine)', muscles: ['mid_back', 'lats', 'biceps'], isCompound: true, category: 'Dos', equipment: 'machine' },
   { id: 'face_pull', name: 'Face pull poulie', muscles: ['rear_delts', 'mid_back'], isCompound: false, category: 'Dos', equipment: 'cable' },
   { id: 'straight_arm_pulldown', name: 'Pullover poulie haute bras tendus', muscles: ['lats'], isCompound: false, category: 'Dos', equipment: 'cable' },
   { id: 'hyperextension', name: 'Hyperextension (dos)', muscles: ['lower_back', 'glutes', 'hamstrings'], isCompound: false, category: 'Dos', equipment: 'bodyweight' },
   { id: 'shrugs_bar', name: 'Shrugs barre', muscles: ['traps'], isCompound: false, category: 'Dos', equipment: 'barbell' },
   { id: 'shrugs_db', name: 'Shrugs haltères', muscles: ['traps'], isCompound: false, category: 'Dos', equipment: 'dumbbell' },
+  { id: 'assisted_pullup', name: 'Tractions assistées (machine)', muscles: ['lats', 'biceps', 'mid_back'], isCompound: true, category: 'Dos', equipment: 'machine' },
+  { id: 'single_arm_pulldown', name: 'Tirage vertical unilatéral poulie', muscles: ['lats', 'biceps'], isCompound: true, category: 'Dos', perSide: true, equipment: 'cable' },
+  { id: 'single_arm_cable_row', name: 'Tirage horizontal unilatéral poulie', muscles: ['lats', 'mid_back', 'biceps'], isCompound: true, category: 'Dos', perSide: true, equipment: 'cable' },
+  { id: 'iso_front_pulldown', name: 'Tirage vertical iso-latéral (Hammer Strength)', muscles: ['lats', 'biceps', 'mid_back'], isCompound: true, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'iso_row', name: 'Rowing iso-latéral (Hammer Strength)', muscles: ['mid_back', 'lats', 'rear_delts', 'biceps'], isCompound: true, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'iso_high_row', name: 'High row (Hammer Strength)', muscles: ['lats', 'mid_back', 'rear_delts'], isCompound: true, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'iso_low_row', name: 'Low row (Hammer Strength)', muscles: ['mid_back', 'lats', 'biceps'], isCompound: true, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'chest_supported_tbar', name: 'T-bar row poitrine appuyée (machine)', muscles: ['mid_back', 'lats', 'rear_delts', 'biceps'], isCompound: true, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'pullover_machine', name: 'Pullover (machine)', muscles: ['lats'], isCompound: false, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'back_extension_machine', name: 'Extension lombaire (machine)', muscles: ['lower_back', 'glutes'], isCompound: false, category: 'Dos', equipment: 'machine' },
+  { id: 'smith_shrug', name: 'Shrugs Smith machine', muscles: ['traps'], isCompound: false, category: 'Dos', equipment: 'machine' },
 
   // === ÉPAULES ===
   { id: 'db_ohp_seated', name: 'Développé militaire haltères assis', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'dumbbell' },
   { id: 'ohp_barbell', name: 'Développé militaire barre debout', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'barbell' },
   { id: 'machine_shoulder_press', name: 'Shoulder press (machine)', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'machine' },
   { id: 'lateral_raise', name: 'Élévation latérale haltères', muscles: ['side_delts'], isCompound: false, category: 'Épaules', equipment: 'dumbbell' },
-  { id: 'cable_lateral_raise', name: 'Élévation latérale poulie', muscles: ['side_delts'], isCompound: false, category: 'Épaules', equipment: 'cable' },
-  { id: 'machine_lateral_raise', name: 'Élévation latérale (machine)', muscles: ['side_delts'], isCompound: false, category: 'Épaules', equipment: 'machine' },
+  { id: 'cable_lateral_raise', name: 'Élévation latérale poulie', muscles: ['side_delts'], isCompound: false, category: 'Épaules', perSide: true, equipment: 'cable' },
+  { id: 'machine_lateral_raise', name: 'Élévation latérale (machine)', muscles: ['side_delts'], isCompound: false, category: 'Épaules', equipment: 'machine', gyms: { bf: 1 } },
   { id: 'front_raise', name: 'Élévation frontale', muscles: ['front_delts'], isCompound: false, category: 'Épaules', equipment: 'dumbbell' },
   { id: 'rear_delt_fly', name: 'Oiseau haltères (rear delt)', muscles: ['rear_delts'], isCompound: false, category: 'Épaules', equipment: 'dumbbell' },
   { id: 'reverse_pec_deck', name: 'Reverse pec deck (machine)', muscles: ['rear_delts', 'mid_back'], isCompound: false, category: 'Épaules', equipment: 'machine' },
   { id: 'upright_row', name: 'Rowing menton', muscles: ['side_delts', 'traps', 'front_delts'], isCompound: true, category: 'Épaules', equipment: 'barbell' },
+  { id: 'iso_shoulder_press', name: 'Shoulder press iso-latéral (Hammer Strength)', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'smith_ohp', name: 'Développé militaire Smith machine', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'machine' },
+  { id: 'arnold_press', name: 'Développé Arnold haltères', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'dumbbell' },
+  { id: 'cable_y_raise', name: 'Y-raise poulie', muscles: ['side_delts', 'traps'], isCompound: false, category: 'Épaules', equipment: 'cable' },
+  { id: 'cable_rear_delt_fly', name: 'Oiseau poulie (câbles croisés)', muscles: ['rear_delts', 'mid_back'], isCompound: false, category: 'Épaules', equipment: 'cable' },
+  { id: 'single_arm_rear_fly_cable', name: 'Reverse fly poulie unilatéral', muscles: ['rear_delts', 'mid_back'], isCompound: false, category: 'Épaules', perSide: true, equipment: 'cable' },
 
   // === BICEPS ===
   { id: 'ez_curl', name: 'Curl EZ debout', muscles: ['biceps'], isCompound: false, category: 'Biceps', ezBarOnly: true, equipment: 'barbell' },
@@ -53,9 +79,12 @@ const EXERCISE_CATALOG = [
   { id: 'hammer_curl', name: 'Curl marteau haltères', muscles: ['biceps', 'forearms'], isCompound: false, category: 'Biceps', equipment: 'dumbbell' },
   { id: 'cable_curl', name: 'Curl poulie basse', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'cable' },
   { id: 'preacher_curl', name: 'Curl pupitre (Larry Scott)', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'dumbbell' },
-  { id: 'concentration_curl', name: 'Curl concentration', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'dumbbell' },
+  { id: 'concentration_curl', name: 'Curl concentration', muscles: ['biceps'], isCompound: false, category: 'Biceps', perSide: true, equipment: 'dumbbell' },
   { id: 'spider_curl', name: 'Spider curl', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'dumbbell' },
-  { id: 'machine_curl', name: 'Curl (machine)', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'machine' },
+  { id: 'machine_curl', name: 'Curl (machine)', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'bayesian_curl', name: 'Curl poulie bayesian (bras derrière)', muscles: ['biceps'], isCompound: false, category: 'Biceps', perSide: true, equipment: 'cable' },
+  { id: 'cable_hammer_curl', name: 'Curl marteau poulie (corde)', muscles: ['biceps', 'forearms'], isCompound: false, category: 'Biceps', equipment: 'cable' },
+  { id: 'machine_preacher_curl', name: 'Curl pupitre (machine)', muscles: ['biceps'], isCompound: false, category: 'Biceps', equipment: 'machine', gyms: { bf: 1 } },
 
   // === TRICEPS ===
   { id: 'overhead_triceps', name: 'Extension triceps poulie overhead', muscles: ['triceps'], isCompound: false, category: 'Triceps', equipment: 'cable' },
@@ -63,13 +92,17 @@ const EXERCISE_CATALOG = [
   { id: 'triceps_pushdown_bar', name: 'Pushdown poulie (barre)', muscles: ['triceps'], isCompound: false, category: 'Triceps', equipment: 'cable' },
   { id: 'skullcrusher', name: 'Skullcrusher barre EZ', muscles: ['triceps'], isCompound: false, category: 'Triceps', ezBarOnly: true, equipment: 'barbell' },
   { id: 'close_grip_bench', name: 'Développé couché prise serrée', muscles: ['triceps', 'pectorals'], isCompound: true, category: 'Triceps', equipment: 'barbell' },
-  { id: 'triceps_kickback', name: 'Kickback haltère', muscles: ['triceps'], isCompound: false, category: 'Triceps', equipment: 'dumbbell' },
-  { id: 'machine_triceps', name: 'Extension triceps (machine)', muscles: ['triceps'], isCompound: false, category: 'Triceps', equipment: 'machine' },
+  { id: 'triceps_kickback', name: 'Kickback haltère', muscles: ['triceps'], isCompound: false, category: 'Triceps', perSide: true, equipment: 'dumbbell' },
+  { id: 'machine_triceps', name: 'Extension triceps (machine)', muscles: ['triceps'], isCompound: false, category: 'Triceps', equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'seated_dip_machine', name: 'Dips machine (assis)', muscles: ['triceps', 'pectorals', 'front_delts'], isCompound: true, category: 'Triceps', equipment: 'machine' },
+  { id: 'single_arm_pushdown', name: 'Extension triceps unilatérale poulie', muscles: ['triceps'], isCompound: false, category: 'Triceps', perSide: true, equipment: 'cable' },
+  { id: 'single_arm_overhead_cable', name: 'Extension triceps overhead unilatérale poulie', muscles: ['triceps'], isCompound: false, category: 'Triceps', perSide: true, equipment: 'cable' },
+  { id: 'db_overhead_triceps', name: 'Extension triceps haltère au-dessus de la tête', muscles: ['triceps'], isCompound: false, category: 'Triceps', equipment: 'dumbbell' },
 
   // === QUADRICEPS ===
   { id: 'back_squat', name: 'Back squat', muscles: ['quads', 'glutes', 'lower_back'], isCompound: true, category: 'Quadriceps', equipment: 'barbell' },
   { id: 'front_squat', name: 'Front squat', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'barbell' },
-  { id: 'hack_squat', name: 'Hack squat (machine)', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine' },
+  { id: 'hack_squat', name: 'Hack squat (machine)', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine', gyms: { bf: 1 } },
   { id: 'leg_press', name: 'Leg press', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine' },
   { id: 'leg_press_high', name: 'Leg press (pieds hauts/larges)', muscles: ['hamstrings', 'glutes', 'quads'], isCompound: true, category: 'Quadriceps', equipment: 'machine' },
   { id: 'leg_extension', name: 'Leg extension', muscles: ['quads'], isCompound: false, category: 'Quadriceps', equipment: 'machine' },
@@ -77,7 +110,15 @@ const EXERCISE_CATALOG = [
   { id: 'goblet_squat', name: 'Goblet squat', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'dumbbell' },
   { id: 'lunges', name: 'Fentes marchées', muscles: ['quads', 'glutes', 'hamstrings'], isCompound: true, category: 'Quadriceps', perSide: true, equipment: 'dumbbell' },
   { id: 'smith_squat', name: 'Squat Smith machine', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine' },
-  { id: 'sissy_squat', name: 'Sissy squat', muscles: ['quads'], isCompound: false, category: 'Quadriceps', equipment: 'bodyweight' },
+  { id: 'sissy_squat', name: 'Sissy squat', muscles: ['quads'], isCompound: false, category: 'Quadriceps', equipment: 'bodyweight', gyms: { bf: 1, fp: 1 } },
+  { id: 'pendulum_squat', name: 'Pendulum squat', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'belt_squat', name: 'Belt squat (machine)', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'v_squat', name: 'V-squat (machine)', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'horizontal_leg_press', name: 'Presse horizontale (machine guidée)', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', equipment: 'machine' },
+  { id: 'single_leg_press', name: 'Presse unilatérale', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', perSide: true, equipment: 'machine' },
+  { id: 'single_leg_extension', name: 'Leg extension unilatéral', muscles: ['quads'], isCompound: false, category: 'Quadriceps', perSide: true, equipment: 'machine' },
+  { id: 'smith_lunge', name: 'Fentes Smith machine', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', perSide: true, equipment: 'machine' },
+  { id: 'step_up', name: 'Step-up haltères', muscles: ['quads', 'glutes'], isCompound: true, category: 'Quadriceps', perSide: true, equipment: 'dumbbell' },
 
   // === ISCHIO-JAMBIERS ===
   { id: 'rdl', name: 'Romanian deadlift (RDL)', muscles: ['hamstrings', 'glutes', 'lower_back'], isCompound: true, category: 'Ischio-jambiers', equipment: 'barbell' },
@@ -87,18 +128,28 @@ const EXERCISE_CATALOG = [
   { id: 'good_morning', name: 'Good morning', muscles: ['hamstrings', 'lower_back', 'glutes'], isCompound: true, category: 'Ischio-jambiers', equipment: 'barbell' },
   { id: 'nordic_curl', name: 'Nordic curl', muscles: ['hamstrings'], isCompound: false, category: 'Ischio-jambiers', equipment: 'bodyweight' },
   { id: 'db_rdl', name: 'RDL haltères', muscles: ['hamstrings', 'glutes'], isCompound: true, category: 'Ischio-jambiers', equipment: 'dumbbell' },
+  { id: 'standing_leg_curl', name: 'Leg curl debout unilatéral', muscles: ['hamstrings'], isCompound: false, category: 'Ischio-jambiers', perSide: true, equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'smith_rdl', name: 'RDL Smith machine', muscles: ['hamstrings', 'glutes', 'lower_back'], isCompound: true, category: 'Ischio-jambiers', equipment: 'machine' },
+  { id: 'rdl_machine', name: 'RDL machine (Hammer Strength)', muscles: ['hamstrings', 'glutes', 'lower_back'], isCompound: true, category: 'Ischio-jambiers', equipment: 'machine', gyms: { bf: 0 } },
+  { id: 'cable_pull_through', name: 'Pull-through poulie', muscles: ['glutes', 'hamstrings'], isCompound: true, category: 'Ischio-jambiers', equipment: 'cable' },
+  { id: 'glute_ham_raise', name: 'Glute ham raise (GHR)', muscles: ['hamstrings', 'glutes'], isCompound: false, category: 'Ischio-jambiers', equipment: 'bodyweight', gyms: { bf: 0, fp: 1 } },
 
   // === FESSIERS ===
   { id: 'hip_thrust', name: 'Hip thrust barre', muscles: ['glutes', 'hamstrings'], isCompound: true, category: 'Fessiers', equipment: 'barbell' },
-  { id: 'hip_thrust_machine', name: 'Hip thrust (machine)', muscles: ['glutes', 'hamstrings'], isCompound: true, category: 'Fessiers', equipment: 'machine' },
-  { id: 'cable_kickback', name: 'Kickback fessier poulie', muscles: ['glutes'], isCompound: false, category: 'Fessiers', equipment: 'cable' },
+  { id: 'hip_thrust_machine', name: 'Hip thrust (machine)', muscles: ['glutes', 'hamstrings'], isCompound: true, category: 'Fessiers', equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'cable_kickback', name: 'Kickback fessier poulie', muscles: ['glutes'], isCompound: false, category: 'Fessiers', perSide: true, equipment: 'cable' },
   { id: 'glute_bridge', name: 'Glute bridge', muscles: ['glutes'], isCompound: false, category: 'Fessiers', equipment: 'bodyweight' },
   { id: 'hip_abduction', name: 'Abduction hanche (machine)', muscles: ['glutes'], isCompound: false, category: 'Fessiers', equipment: 'machine' },
+  { id: 'hip_adduction', name: 'Adduction hanche (machine)', muscles: ['glutes'], isCompound: false, category: 'Fessiers', equipment: 'machine' },
+  { id: 'glute_kickback_machine', name: 'Kickback fessier (machine)', muscles: ['glutes', 'hamstrings'], isCompound: false, category: 'Fessiers', perSide: true, equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'smith_hip_thrust', name: 'Hip thrust Smith machine', muscles: ['glutes', 'hamstrings'], isCompound: true, category: 'Fessiers', equipment: 'machine' },
+  { id: 'cable_abduction', name: 'Abduction hanche poulie', muscles: ['glutes'], isCompound: false, category: 'Fessiers', perSide: true, equipment: 'cable' },
 
   // === MOLLETS ===
-  { id: 'standing_calf', name: 'Élévation mollets debout machine', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine' },
-  { id: 'seated_calf', name: 'Élévation mollets assis', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine' },
+  { id: 'standing_calf', name: 'Élévation mollets debout machine', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine', gyms: { bf: 1 } },
+  { id: 'seated_calf', name: 'Élévation mollets assis', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine', gyms: { bf: 1 } },
   { id: 'calf_press', name: 'Mollets à la leg press', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine' },
+  { id: 'smith_calf', name: 'Mollets debout Smith machine', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine' },
 
   // === ABDOMINAUX ===
   { id: 'cable_crunch', name: 'Crunch poulie haute', muscles: ['abs'], isCompound: false, category: 'Abdominaux', equipment: 'cable' },
@@ -109,11 +160,18 @@ const EXERCISE_CATALOG = [
   { id: 'side_plank', name: 'Gainage latéral planche', muscles: ['obliques', 'abs'], isCompound: false, category: 'Abdominaux', perSide: true, isTime: true, equipment: 'bodyweight' },
   { id: 'russian_twist', name: 'Russian twist', muscles: ['obliques', 'abs'], isCompound: false, category: 'Abdominaux', equipment: 'bodyweight' },
   { id: 'decline_crunch', name: 'Crunch décliné', muscles: ['abs'], isCompound: false, category: 'Abdominaux', equipment: 'bodyweight' },
+  { id: 'rotary_torso', name: 'Rotation du buste (machine)', muscles: ['obliques', 'abs'], isCompound: false, category: 'Abdominaux', perSide: true, equipment: 'machine' },
+  { id: 'captain_chair_raise', name: 'Relevé de jambes chaise romaine', muscles: ['abs', 'obliques'], isCompound: false, category: 'Abdominaux', equipment: 'bodyweight' },
+  { id: 'cable_woodchop', name: 'Woodchop poulie', muscles: ['obliques', 'abs'], isCompound: false, category: 'Abdominaux', perSide: true, equipment: 'cable' },
+  { id: 'pallof_press', name: 'Pallof press poulie', muscles: ['obliques', 'abs'], isCompound: false, category: 'Abdominaux', perSide: true, equipment: 'cable' },
+  { id: 'dead_bug', name: 'Dead bug', muscles: ['abs', 'obliques'], isCompound: false, category: 'Abdominaux', equipment: 'bodyweight' },
+  { id: 'sit_up', name: 'Sit-up', muscles: ['abs'], isCompound: false, category: 'Abdominaux', equipment: 'bodyweight' },
 
   // === AVANT-BRAS ===
   { id: 'wrist_curl', name: 'Curl poignet (flexion)', muscles: ['forearms'], isCompound: false, category: 'Avant-bras', equipment: 'dumbbell' },
   { id: 'reverse_wrist_curl', name: 'Curl poignet inversé (extension)', muscles: ['forearms'], isCompound: false, category: 'Avant-bras', equipment: 'dumbbell' },
   { id: 'farmer_walk', name: 'Farmer walk', muscles: ['forearms', 'traps'], isCompound: true, category: 'Avant-bras', equipment: 'dumbbell' },
+  { id: 'dead_hang', name: 'Suspension à la barre', muscles: ['forearms', 'lats'], isCompound: false, category: 'Avant-bras', isTime: true, equipment: 'bodyweight' },
 
   // === FULL BODY / COMPOSÉS ===
   { id: 'deadlift', name: 'Soulevé de terre conventionnel', muscles: ['lower_back', 'glutes', 'hamstrings', 'quads', 'traps'], isCompound: true, category: 'Full body', equipment: 'barbell' },
@@ -131,6 +189,26 @@ const CATEGORIES = [
   'Quadriceps', 'Ischio-jambiers', 'Fessiers', 'Mollets',
   'Abdominaux', 'Avant-bras', 'Full body',
 ];
+
+// ---- Salles de sport ----
+// Disponibilité « en général » (l'équipement varie d'un club à l'autre) :
+// 2 = oui, 1 = selon le club, 0 = non. Exercices perso : inconnu (null).
+const GYMS = { bf: 'Basic-Fit', fp: 'Fitness Park' };
+function gymAvail(ex, gym) {
+  if (!ex || !CATALOG_MAP[ex.id]) return null;
+  const g = CATALOG_MAP[ex.id].gyms || {};
+  return g[gym] ?? 2;
+}
+// Petites étiquettes « Basic-Fit / Fitness Park » pour un exercice
+function gymChips(ex) {
+  if (!ex || !CATALOG_MAP[ex.id]) return '';
+  return Object.entries(GYMS).map(([k, label]) => {
+    const a = gymAvail(ex, k);
+    if (a === 2) return `<span class="gym-chip gym-${k}">${label}</span>`;
+    if (a === 1) return `<span class="gym-chip gym-${k} partial" title="Selon le club">${label} ?</span>`;
+    return '';
+  }).join('');
+}
 
 function getCatalogExercise(id) {
   return CATALOG_MAP[id] || null;
@@ -224,6 +302,9 @@ window.Exercises = {
   CATEGORIES,
   getCatalogExercise,
   getFullCatalog,
+  GYMS,
+  gymAvail,
+  gymChips,
   addCustomExercise,
   buildAnatomySvg,
   buildYouTubeUrl,

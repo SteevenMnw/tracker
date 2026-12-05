@@ -105,7 +105,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.4.1';
+const APP_VERSION = '4.5';
 
 const App = (() => {
   let charts = {};
@@ -1333,6 +1333,7 @@ const App = (() => {
     const sound = await DB.getSetting('soundEnabled', true);
     const vibration = await DB.getSetting('vibrationEnabled', true);
     const soundVolume = Number(await DB.getSetting('soundVolume', 60));
+    const myGym = await DB.getSetting('myGym', 'all');
     const warn10 = await DB.getSetting('soundWarn10', true);
     const lastBackupAt = await DB.getSetting('lastBackupAt', null);
     const hasPreImport = !!localStorage.getItem(PRE_IMPORT_KEY);
@@ -1344,6 +1345,14 @@ const App = (() => {
           <input type="checkbox" id="set-theme" ${theme === 'dark' ? 'checked' : ''}></label>
         <label class="toggle-row"><span>Unités : kg / cm</span>
           <input type="checkbox" id="set-units" ${units === 'metric' ? 'checked' : ''}></label>
+      </section>
+      <section class="card">
+        <h3>Ma salle</h3>
+        <p class="muted small">Filtre les exercices et les remplacements proposés selon le matériel qu'on trouve en général dans ta salle (il varie un peu d'un club à l'autre).</p>
+        <div class="gym-filter" id="set-gym" role="group" aria-label="Ma salle">
+          <button type="button" data-gym="all" class="${myGym === 'all' ? 'active' : ''}">Toutes</button>
+          ${Object.entries(Exercises.GYMS).map(([k, v]) => `<button type="button" data-gym="${k}" class="${myGym === k ? 'active' : ''}">${v}</button>`).join('')}
+        </div>
       </section>
       <section class="card">
         <h3>Notifications</h3>
@@ -1391,6 +1400,13 @@ const App = (() => {
     });
     document.getElementById('set-sound').addEventListener('change', async e => { await DB.setSetting('soundEnabled', e.target.checked); });
     document.getElementById('set-vib').addEventListener('change', async e => { await DB.setSetting('vibrationEnabled', e.target.checked); });
+    document.getElementById('set-gym').addEventListener('click', async e => {
+      const b = e.target.closest('[data-gym]');
+      if (!b) return;
+      await DB.setSetting('myGym', b.dataset.gym);
+      document.querySelectorAll('#set-gym button').forEach(x => x.classList.toggle('active', x === b));
+      showToast(b.dataset.gym === 'all' ? 'Toutes les salles' : 'Salle : ' + Exercises.GYMS[b.dataset.gym]);
+    });
     const volIn = document.getElementById('set-volume');
     volIn.addEventListener('input', () => { document.getElementById('set-volume-val').textContent = volIn.value + ' %'; });
     volIn.addEventListener('change', async () => { await DB.setSetting('soundVolume', Number(volIn.value)); Workout.testSound('beep', Number(volIn.value)); });

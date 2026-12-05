@@ -150,6 +150,12 @@ const Workout = (() => {
     const cat = Exercises.getCatalogExercise(ex.id);
     return (cat && cat.muscles && cat.muscles.length) ? cat.muscles : (ex.muscles || []);
   };
+  // G/D : choix fait à la main (perSideSet) sinon défaut du catalogue
+  const resolvePerSide = ex => {
+    if (ex.perSideSet) return !!ex.perSide;
+    const cat = Exercises.getCatalogExercise(ex.id);
+    return !!ex.perSide || !!(cat && cat.perSide);
+  };
   const setsDoneFor = ex => current.completedSets.filter(s => s.exerciseId === ex.id).length;
   const isExDone = ex => setsDoneFor(ex) >= (ex.sets || 0);
 
@@ -177,7 +183,7 @@ const Workout = (() => {
     const ovMap = Object.fromEntries(overrides.map(o => [o.exerciseId, o]));
     const exercises = session.exercises.map(ex => {
       const ov = ovMap[ex.id] || {};
-      return { ...ex, rest: ov.rest ?? ex.rest, name: ov.name ?? ex.name, plannedId: ex.id };
+      return { ...ex, rest: ov.rest ?? ex.rest, name: ov.name ?? ex.name, plannedId: ex.id, perSide: resolvePerSide(ex) };
     });
 
     current = {
@@ -349,7 +355,10 @@ const Workout = (() => {
     const cmap = await Editor.catalogMap();
     const inSession = new Set(current.exercises.map(e => e.id));
     const planned = (cur.alternatives || []).map(id => cmap[id]).filter(e => e && !inSession.has(e.id));
-    const similar = (await Editor.findSimilar(cur.id, 12)).filter(e => !inSession.has(e.id) && !planned.some(p => p.id === e.id)).slice(0, 8);
+    const gym = await DB.getSetting('myGym', 'all');
+    const similar = (await Editor.findSimilar(cur.id, 20))
+      .filter(e => !inSession.has(e.id) && !planned.some(p => p.id === e.id) && (gym === 'all' || Exercises.gymAvail(e, gym) !== 0))
+      .slice(0, 8);
     const choice = await chooseReplacement(cur, planned, similar);
     if (!choice) return;
     const { ex, permanent } = choice;
@@ -384,6 +393,7 @@ const Workout = (() => {
         <button type="button" class="picker-item" data-id="${e.id}">
           <span class="picker-item-name">${e.name}</span>
           <span class="picker-item-muscles">${(e.muscles || []).slice(0, 3).map(m => Stats.MUSCLE_LABELS[m] || m).join(' · ')}${e.equipment ? ' · ' + (Editor.EQUIP_LABELS[e.equipment] || '') : ''}</span>
+          <span class="gym-chips">${Exercises.gymChips(e)}</span>
         </button>`;
       overlay.innerHTML = `
         <div class="sheet" role="dialog" aria-modal="true" aria-label="Remplacer ${cur.name}">
@@ -657,6 +667,9 @@ const Workout = (() => {
     const repsTarget = ex.isTime ? `${ex.repsMin}-${ex.repsMax} s` : `${ex.repsMin}-${ex.repsMax}`;
     const swapped = ex.plannedId && ex.plannedId !== ex.id;
     const uni = !!ex.perSide;
+    const myGym = await DB.getSetting('myGym', 'all');
+    const gymWarn = myGym !== 'all' && Exercises.gymAvail(ex, myGym) === 0
+      ? ` · <span class="gym-warn">pas à ${Exercises.GYMS[myGym]} en général</span>` : '';
 
     const top = Body.rowsFrom(levels).slice(0, 3);
     const lastSets = hasPrior ? lastSession.lastSets.slice().sort((x, y) => (x.setIndex ?? 0) - (y.setIndex ?? 0)) : [];
@@ -664,7 +677,7 @@ const Workout = (() => {
       <div class="ex-head">
         <button type="button" class="ex-figure" aria-label="Voir les muscles de ${ex.name} en grand">${Body.pair(levels, { label: false })}</button>
         <div class="ex-info">
-          <p class="eyebrow">Exercice ${index + 1}/${current.exercises.length}${swapped ? ' · <span class="accent">remplacé</span>' : ''}</p>
+          <p class="eyebrow">Exercice ${index + 1}/${current.exercises.length}${swapped ? ' · <span class="accent">remplacé</span>' : ''}${gymWarn}</p>
           <h3 class="ex-name">${ex.name}${uni ? ' <span class="muted small">/ côté</span>' : ''}</h3>
           <div class="target-chips">
             <span class="tchip"><b>${ex.sets}</b> séries</span>
@@ -742,10 +755,11 @@ const Workout = (() => {
     // Unilatéral : reps gauche / droite séparées (gardé pour les prochaines fois)
     card.querySelector('[data-ex="uni"]').addEventListener('click', async () => {
       ex.perSide = !ex.perSide;
+      ex.perSideSet = true;
       await DB.logEvent('exercise_perside', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, perSide: ex.perSide });
       await applyToSession(sess => {
         const t = sess.exercises.find(e => e.id === ex.id || e.id === ex.plannedId);
-        if (t) t.perSide = ex.perSide;
+        if (t) { t.perSide = ex.perSide; t.perSideSet = true; }
       }, 'workout_perside');
       await persistWorkoutState();
       showToast(ex.perSide ? 'Unilatéral : reps gauche et droite' : 'Reps des deux côtés ensemble');

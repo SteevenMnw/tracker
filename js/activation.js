@@ -47,6 +47,16 @@ const Activation = (() => {
 
   // Valeurs détaillées des exercices courants
   const E = {
+    dips_assisted: { pec_lower: 100, triceps_lat: 80, triceps_long: 60, delt_front: 60, pec_upper: 40, serratus: 25 },
+    seated_dip_machine: { triceps_lat: 100, triceps_long: 75, pec_lower: 55, delt_front: 35 },
+    assisted_pullup: { lats: 100, teres: 70, biceps: 60, brachialis: 50, traps_lower: 45, traps_mid: 40, delt_rear: 30, forearm_flex: 30 },
+    hip_adduction: { adductors: 100, glutes: 15 },
+    rotary_torso: { obliques: 100, abs: 35 },
+    pendulum_squat: { quads_vl: 100, quads_vm: 100, quads_rf: 55, glutes: 60, adductors: 45 },
+    belt_squat: { quads_vl: 100, quads_vm: 100, quads_rf: 55, glutes: 75, adductors: 55 },
+    v_squat: { quads_vl: 100, quads_vm: 100, quads_rf: 55, glutes: 55, adductors: 40 },
+    cable_pull_through: { glutes: 100, hams_bf: 60, hams_st: 60, lower_back: 35 },
+    dead_hang: { forearm_flex: 100, lats: 45, teres: 30, brachioradialis: 40 },
     bench_press: { pec_lower: 100, pec_upper: 70, delt_front: 65, triceps_lat: 55, triceps_long: 35, serratus: 30, biceps: 10 },
     flat_db_press: { pec_lower: 100, pec_upper: 75, delt_front: 60, triceps_lat: 45, triceps_long: 30, serratus: 30, biceps: 10 },
     incline_bench: { pec_upper: 100, pec_lower: 65, delt_front: 80, triceps_lat: 50, triceps_long: 30, serratus: 30 },
