@@ -761,7 +761,7 @@ const Workout = (() => {
       const r = document.createElement('div');
       r.className = 'set-row warm';
       r.innerHTML = `
-        <button type="button" class="row-del" aria-label="Supprimer l'échauffement ${k + 1}">${Icons.x}</button>
+        <button type="button" class="row-del" aria-label="Supprimer l'échauffement ${k + 1}">${Icons.trash}</button>
         <span class="set-prev">${ph ? `${fmtN(ph.weight)} × ${ph.reps}` : '—'}</span>
         <input type="number" inputmode="decimal" step="0.25" class="in-w" placeholder="${ph ? ph.weight : 'kg'}" aria-label="Charge en kg, échauffement ${k + 1}">
         <input type="number" inputmode="numeric" class="in-reps" placeholder="${ph ? ph.reps : 'reps'}" aria-label="Répétitions, échauffement ${k + 1}">
@@ -771,7 +771,13 @@ const Workout = (() => {
       let wrec = rec;
       const setDone = on => { r.classList.toggle('done', on); wIn.disabled = rIn.disabled = on; };
       if (rec) { wIn.value = rec.weight; rIn.value = rec.reps; setDone(true); }
+      let busy = false;
       r.querySelector('.validate-set').addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        try { await toggleWarm(); } finally { busy = false; }
+      });
+      async function toggleWarm() {
         if (wrec) {
           current.warmups = current.warmups.filter(x => x.id !== wrec.id);
           wrec = null;
@@ -787,11 +793,18 @@ const Workout = (() => {
         current.warmups.push(wrec);
         setDone(true);
         await persistWorkoutState();
-      });
+      }
       r.querySelector('.row-del').addEventListener('click', async () => {
-        if (wrec) { current.warmups = current.warmups.filter(x => x.id !== wrec.id); await persistWorkoutState(); }
+        const removed = wrec;
+        if (removed) { current.warmups = current.warmups.filter(x => x.id !== removed.id); await persistWorkoutState(); }
         r.remove();
         if (!warmList.children.length) warmBlock.hidden = true;
+        const wid = current.workoutId;
+        showUndoToast('Échauffement supprimé', async () => {
+          if (!current || current.workoutId !== wid || !warmList.isConnected) return;
+          if (removed) { current.warmups.push(removed); await persistWorkoutState(); }
+          addWarm(removed || null);
+        }, 5000);
       });
       warmBlock.hidden = false;
       warmList.appendChild(r);
@@ -953,7 +966,7 @@ const Workout = (() => {
       const d = document.createElement('div');
       d.className = 'set-row drop' + (ex.perSide ? ' uni' : '');
       d.innerHTML = `
-        <button type="button" class="row-del" aria-label="Supprimer le ${dl}">${Icons.x}</button>
+        <button type="button" class="row-del" aria-label="Supprimer le ${dl}">${Icons.trash}</button>
         <span class="set-prev drop-tag" title="Dégressif">↘${ph ? ' ' + fmtSet(ph) : ''}</span>
         <input type="number" inputmode="decimal" step="0.25" class="in-w" placeholder="${ph ? ph.weight : 'kg'}" aria-label="Charge en kg, ${dl}">
         ${repsCells(ex, dl, ph)}
@@ -975,6 +988,14 @@ const Workout = (() => {
         drops.splice(drops.indexOf(item), 1);
         d.remove();
         if (item.done) await syncDrops();
+        const data = item.done ? item.data : null;
+        const wid = current.workoutId;
+        showUndoToast('Dégressif supprimé', async () => {
+          if (!current || current.workoutId !== wid || !group.isConnected) return;
+          if (data && !rec) return; // la série a été dévalidée entre-temps
+          addDrop(data);
+          if (data) await syncDrops();
+        }, 5000);
       }));
       group.appendChild(d);
       drops.push(item);

@@ -1967,3 +1967,5 @@ label.ed-note input { width: 100%; padding: 9px 10px; font-size: 14px; }
 .volume-ctl { display: flex; align-items: center; gap: 12px; }
 .volume-ctl input[type="range"] { flex: 1; accent-color: var(--accent); height: 28px; }
 .drop-tag { font-size: 15px; font-weight: 700; }
+.row-del { width: 32px; height: 32px; border: 1px solid var(--border); background: var(--bg-sunken); color: var(--danger); border-radius: 9px; }
+.row-del svg { width: 16px; height: 16px; color: var(--danger); }
