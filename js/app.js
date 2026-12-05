@@ -61,7 +61,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.2';
+const APP_VERSION = '4.3';
 
 const App = (() => {
   let charts = {};
@@ -843,7 +843,7 @@ const App = (() => {
     }, 100);
   }
 
-  const EXERCISE_COLORS = ['#FF5A36', '#36a2eb', '#ffcd56', '#4bc0c0', '#9966ff', '#ff9f40', '#c9cbcf', '#30d158', '#ff453a', '#bf5af2', '#64d2ff', '#ffd60a'];
+  const EXERCISE_COLORS = ['#FF4B26', '#2F8CFF', '#FFC21A', '#14C8B4', '#8B5CFF', '#FF8A00', '#c9cbcf', '#30d158', '#ff453a', '#bf5af2', '#64d2ff', '#ffd60a'];
 
   async function renderExerciseProgression(selectedIds, recordedExercises) {
     const emptyEl = document.getElementById('ex-prog-empty');
@@ -886,14 +886,14 @@ const App = (() => {
     const { weeks, sessions } = await Stats.getWeeklyActivityData();
     if (!weeks.length) { noDataMessage('chart-activity'); return; }
 
-    const colors = ['#ff6384', '#36a2eb', '#ffcd56', '#4bc0c0', '#9966ff', '#ff9f40', '#c9cbcf', '#ff6384'];
+    const colors = ['#FF4B26', '#2F8CFF', '#FFC21A', '#14C8B4', '#8B5CFF', '#FF8A00', '#E8112D', '#2EE07A'];
     let ci = 0;
     const datasets = Object.entries(sessions).map(([name, data]) => {
       const color = colors[ci++ % colors.length];
       return {
         label: name,
         data: data.map(d => d.count),
-        backgroundColor: color + 'cc',
+        backgroundColor: color,
         borderColor: color,
         borderWidth: 1,
         borderRadius: 6,
