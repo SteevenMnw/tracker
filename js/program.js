@@ -1,8 +1,10 @@
 // ============================================================================
-// program.js — Programme musculation pré-chargé (Upper/Lower 4x/sem)
+// program.js — Séances de l'utilisateur (store custom_sessions).
+// Plus aucun programme par défaut : LEGACY_SESSIONS ne sert qu'à la migration
+// unique des utilisateurs existants, pour qu'ils ne perdent pas leurs séances.
 // ============================================================================
 
-const SESSIONS = {
+const LEGACY_SESSIONS = {
   upper_a: {
     id: 'upper_a',
     name: 'Upper A — Force',
@@ -268,11 +270,26 @@ function generateId() {
 // Charge toutes les séances (pré-chargées + custom depuis IndexedDB)
 async function getAllSessions() {
   const customs = await DB.getAll('custom_sessions');
-  const all = { ...SESSIONS };
-  for (const c of customs) {
-    all[c.id] = c;
-  }
+  const all = {};
+  for (const c of customs) all[c.id] = c;
   return all;
+}
+
+// Migration unique : l'ancien programme par défaut est copié dans
+// custom_sessions pour ceux qui l'utilisaient déjà (aucune perte), sauf les
+// séances masquées. Nouvelle installation : rien n'est ajouté.
+async function migrateLegacySessions() {
+  if (await DB.getSetting('defaults_migrated', false)) return;
+  const workouts = await DB.getAll('workouts');
+  if (workouts.length) {
+    const hidden = await DB.getSetting('hidden_sessions', []);
+    const customs = new Set((await DB.getAll('custom_sessions')).map(c => c.id));
+    for (const [id, session] of Object.entries(LEGACY_SESSIONS)) {
+      if (hidden.includes(id) || customs.has(id)) continue;
+      await DB.put('custom_sessions', JSON.parse(JSON.stringify(session)));
+    }
+  }
+  await DB.setSetting('defaults_migrated', true);
 }
 
 // Sauvegarde une séance custom
@@ -286,7 +303,7 @@ async function deleteCustomSession(sessionId) {
 }
 
 window.Program = {
-  SESSIONS,
+  migrateLegacySessions,
   generateId,
   getAllSessions,
   saveCustomSession,

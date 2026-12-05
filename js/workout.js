@@ -1,5 +1,6 @@
 // ============================================================================
-// workout.js — Mode "séance en cours" : sets, timer, sauvegarde
+// workout.js — Mode "séance en cours" : un exercice à la fois, ordre libre,
+// remplacement / ajout / retrait d'exercices (journalisés pour l'export)
 // ============================================================================
 
 const Workout = (() => {
@@ -106,21 +107,37 @@ const Workout = (() => {
   });
 
   // ---- Démarrage / fin de séance ----
+  const exMuscles = ex => {
+    const cat = Exercises.getCatalogExercise(ex.id);
+    return (cat && cat.muscles && cat.muscles.length) ? cat.muscles : (ex.muscles || []);
+  };
+  const setsDoneFor = ex => current.completedSets.filter(s => s.exerciseId === ex.id).length;
+  const isExDone = ex => setsDoneFor(ex) >= (ex.sets || 0);
+
+  // Enregistre l'état de la séance (ordre, remplacements…) dans le workout
+  // pour pouvoir la reprendre et pour l'export JSON.
+  async function persistWorkoutState() {
+    if (!current || !current.workoutId) return;
+    const id = current.workoutId;
+    const w = await DB.get('workouts', id);
+    if (!w || w.finished || !current || current.workoutId !== id) return;
+    w.exercises = current.exercises.map(e => ({ ...e }));
+    w.plannedExercises = current.plannedExercises;
+    w.swaps = current.swaps;
+    w.activeIndex = current.activeIndex;
+    await DB.put('workouts', w);
+  }
+
   async function startSession(sessionId) {
     const allSessions = await Program.getAllSessions();
     const session = allSessions[sessionId];
-    if (!session) return;
+    if (!session || session.archived) return;
 
     const overrides = await DB.getAll('program_overrides');
     const ovMap = Object.fromEntries(overrides.map(o => [o.exerciseId, o]));
-
     const exercises = session.exercises.map(ex => {
       const ov = ovMap[ex.id] || {};
-      return {
-        ...ex,
-        rest: ov.rest ?? ex.rest,
-        name: ov.name ?? ex.name,
-      };
+      return { ...ex, rest: ov.rest ?? ex.rest, name: ov.name ?? ex.name, plannedId: ex.id };
     });
 
     current = {
@@ -128,6 +145,9 @@ const Workout = (() => {
       sessionId,
       sessionName: session.name,
       exercises,
+      plannedExercises: exercises.map(e => e.id),
+      swaps: [],
+      activeIndex: 0,
       restBetweenExercises: session.restBetweenExercises || 150,
       startedAt: new Date().toISOString(),
       completedSets: [],
@@ -138,48 +158,41 @@ const Workout = (() => {
       sessionName: session.name,
       date: current.startedAt,
       finished: false,
+      plannedExercises: current.plannedExercises,
+      exercises: current.exercises,
+      swaps: [],
     });
 
     renderWorkout();
     openModal('workout-modal');
   }
 
-  async function logSet(exerciseId, setIndex, weight, reps) {
-    const ex = current.exercises.find(e => e.id === exerciseId);
+  async function logSet(exercise, setIndex, weight, reps) {
+    const ex = exercise;
     const record = {
       workoutId: current.workoutId,
-      exerciseId,
+      exerciseId: ex.id,
       exerciseName: ex.name,
+      exerciseIndex: current.exercises.indexOf(ex),
       setIndex,
       weight: parseFloat(weight) || 0,
       reps: parseInt(reps, 10) || 0,
       date: new Date().toISOString(),
     };
+    if (ex.plannedId && ex.plannedId !== ex.id) record.plannedExerciseId = ex.plannedId;
     const id = await DB.add('sets', record);
     record.id = id;
     current.completedSets.push(record);
-
-    // Met à jour l'historique du dernier passage
-    const previous = await DB.get('exercise_history', exerciseId);
-    if (!previous || setIndex === 0) {
-      await DB.put('exercise_history', {
-        exerciseId,
-        lastDate: record.date,
-        lastSets: [record],
-      });
-    } else {
-      previous.lastDate = record.date;
-      previous.lastSets = previous.lastSets || [];
-      if (previous.lastSets[0] && previous.lastSets[0].workoutId === current.workoutId) {
-        previous.lastSets.push(record);
-      } else {
-        previous.lastSets = [record];
-      }
-      await DB.put('exercise_history', previous);
-    }
-
+    await DB.rebuildExerciseHistory(ex.id);
     updateProgressBar();
     return id;
+  }
+
+  async function unlogSet(exerciseId, setRecordId) {
+    await DB.del('sets', setRecordId);
+    current.completedSets = current.completedSets.filter(s => s.id !== setRecordId);
+    await DB.rebuildExerciseHistory(exerciseId);
+    updateProgressBar();
   }
 
   async function finishSession(note) {
@@ -189,10 +202,17 @@ const Workout = (() => {
     workout.finishedAt = new Date().toISOString();
     workout.note = note;
     workout.totalSets = current.completedSets.length;
-    workout.totalVolume = current.completedSets.reduce(
-      (a, s) => a + (s.weight * s.reps), 0
-    );
+    workout.totalVolume = current.completedSets.reduce((a, s) => a + (s.weight * s.reps), 0);
+    workout.exercises = current.exercises.map(e => ({ ...e }));
+    workout.plannedExercises = current.plannedExercises;
+    workout.swaps = current.swaps;
+    // Ordre réellement suivi (premier set validé de chaque exercice)
+    const firstAt = {};
+    for (const s of current.completedSets) if (!firstAt[s.exerciseId] || s.date < firstAt[s.exerciseId]) firstAt[s.exerciseId] = s.date;
+    workout.performedOrder = Object.entries(firstAt).sort((a, b) => a[1].localeCompare(b[1])).map(([id]) => id);
     await DB.put('workouts', workout);
+    cancelTimer();
+    clearInterval(elapsedTimer);
     closeModal('workout-modal');
     current = null;
   }
@@ -200,42 +220,40 @@ const Workout = (() => {
   async function resumeSession(workoutId) {
     const workout = await DB.get('workouts', workoutId);
     if (!workout || workout.finished) return;
-
     const allSessions = await Program.getAllSessions();
     const session = allSessions[workout.sessionId];
-    if (!session) return;
-
-    const overrides = await DB.getAll('program_overrides');
-    const ovMap = Object.fromEntries(overrides.map(o => [o.exerciseId, o]));
-
-    const exercises = session.exercises.map(ex => {
-      const ov = ovMap[ex.id] || {};
-      return {
-        ...ex,
-        rest: ov.rest ?? ex.rest,
-        name: ov.name ?? ex.name,
-      };
-    });
-
+    let exercises = workout.exercises;
+    if (!exercises || !exercises.length) {
+      if (!session) return;
+      const overrides = await DB.getAll('program_overrides');
+      const ovMap = Object.fromEntries(overrides.map(o => [o.exerciseId, o]));
+      exercises = session.exercises.map(ex => {
+        const ov = ovMap[ex.id] || {};
+        return { ...ex, rest: ov.rest ?? ex.rest, name: ov.name ?? ex.name, plannedId: ex.id };
+      });
+    }
     const existingSets = await DB.getByIndex('sets', 'workoutId', workoutId);
-
     current = {
       workoutId,
       sessionId: workout.sessionId,
       sessionName: workout.sessionName,
       exercises,
-      restBetweenExercises: session.restBetweenExercises || 150,
+      plannedExercises: workout.plannedExercises || exercises.map(e => e.plannedId || e.id),
+      swaps: workout.swaps || [],
+      activeIndex: Math.min(workout.activeIndex || 0, exercises.length - 1),
+      restBetweenExercises: (session && session.restBetweenExercises) || 150,
       startedAt: workout.date,
       completedSets: existingSets.map(s => ({ ...s })),
     };
-
     renderWorkout();
     openModal('workout-modal');
   }
 
   async function pauseSession() {
     if (!current) return;
+    await persistWorkoutState();
     cancelTimer();
+    clearInterval(elapsedTimer);
     closeModal('workout-modal');
     current = null;
   }
@@ -244,236 +262,477 @@ const Workout = (() => {
     if (current && current.workoutId) {
       const allSetsForWorkout = await DB.getByIndex('sets', 'workoutId', current.workoutId);
       const deletedExIds = new Set(allSetsForWorkout.map(s => s.exerciseId));
-      for (const s of allSetsForWorkout) {
-        await DB.del('sets', s.id);
-      }
+      for (const s of allSetsForWorkout) await DB.del('sets', s.id);
       await DB.del('workouts', current.workoutId);
-      // Rebuild exercise_history pour chaque exercice touché
       const remainingSets = await DB.getAll('sets');
-      for (const exId of deletedExIds) {
-        const exSets = remainingSets
-          .filter(s => s.exerciseId === exId)
-          .sort((a, b) => b.date.localeCompare(a.date));
-        if (!exSets.length) {
-          await DB.del('exercise_history', exId);
-        } else {
-          // Retrouve les sets du dernier workout pour cet exercice
-          const lastWorkoutId = exSets[0].workoutId;
-          const lastSets = exSets.filter(s => s.workoutId === lastWorkoutId)
-            .sort((a, b) => a.setIndex - b.setIndex);
-          await DB.put('exercise_history', {
-            exerciseId: exId,
-            lastDate: lastSets[0].date,
-            lastSets,
-          });
-        }
-      }
+      for (const exId of deletedExIds) await DB.rebuildExerciseHistory(exId, remainingSets);
     }
     current = null;
+    cancelTimer();
+    clearInterval(elapsedTimer);
     closeModal('workout-modal');
   }
 
+  // ---- Modifications pendant la séance ----
+  // Propose d'appliquer aussi le changement à la séance (prochaines fois)
+  async function applyToSession(mutate, reason) {
+    const all = await Program.getAllSessions();
+    const session = all[current.sessionId];
+    if (!session) return;
+    const copy = JSON.parse(JSON.stringify(session));
+    mutate(copy);
+    await Editor.saveSession(copy, { reason, workoutId: current.workoutId });
+  }
+
+  async function replaceExercise(i) {
+    const cur = current.exercises[i];
+    const cmap = await Editor.catalogMap();
+    const inSession = new Set(current.exercises.map(e => e.id));
+    const planned = (cur.alternatives || []).map(id => cmap[id]).filter(e => e && !inSession.has(e.id));
+    const similar = (await Editor.findSimilar(cur.id, 12)).filter(e => !inSession.has(e.id) && !planned.some(p => p.id === e.id)).slice(0, 8);
+    const choice = await chooseReplacement(cur, planned, similar);
+    if (!choice) return;
+    const { ex, permanent } = choice;
+    if (setsDoneFor(cur) > 0 && !await confirmDialog(`Les séries déjà faites restent enregistrées sur « ${cur.name} ».`, { title: 'Remplacer ?', confirmLabel: 'Remplacer', danger: false })) return;
+    const plannedId = cur.plannedId || cur.id;
+    current.exercises[i] = {
+      ...cur,
+      id: ex.id, name: ex.name, muscles: ex.muscles || [],
+      isCompound: !!ex.isCompound, ezBarOnly: !!ex.ezBarOnly, perSide: !!ex.perSide, isTime: !!ex.isTime,
+      note: '', plannedId,
+      alternatives: [cur.id, ...(cur.alternatives || [])].filter(id => id !== ex.id),
+    };
+    const swap = { at: new Date().toISOString(), index: i, fromId: cur.id, fromName: cur.name, toId: ex.id, toName: ex.name, plannedId, permanent };
+    current.swaps.push(swap);
+    await DB.logEvent('exercise_swapped', { workoutId: current.workoutId, sessionId: current.sessionId, ...swap });
+    if (permanent) {
+      await applyToSession(s => {
+        const k = s.exercises.findIndex(e => e.id === cur.id || e.id === plannedId);
+        if (k >= 0) s.exercises[k] = { ...current.exercises[i], plannedId: undefined };
+      }, 'workout_swap');
+    }
+    await persistWorkoutState();
+    showToast(`Remplacé par ${ex.name}`);
+    renderWorkout();
+  }
+
+  function chooseReplacement(cur, planned, similar) {
+    return new Promise(resolve => {
+      const overlay = document.createElement('div');
+      overlay.className = 'sheet-overlay';
+      const item = e => `
+        <button type="button" class="picker-item" data-id="${e.id}">
+          <span class="picker-item-name">${e.name}</span>
+          <span class="picker-item-muscles">${(e.muscles || []).slice(0, 3).map(m => Stats.MUSCLE_LABELS[m] || m).join(' · ')}${e.equipment ? ' · ' + (Editor.EQUIP_LABELS[e.equipment] || '') : ''}</span>
+        </button>`;
+      overlay.innerHTML = `
+        <div class="sheet" role="dialog" aria-modal="true" aria-label="Remplacer ${cur.name}">
+          <div class="sheet-handle"></div>
+          <div class="sheet-bar">
+            <div><p class="eyebrow">Machine prise, pas de banc ?</p><h2>Remplacer ${cur.name}</h2></div>
+            <button type="button" class="icon-btn" data-close aria-label="Fermer">${Icons.x}</button>
+          </div>
+          <div class="sheet-body">
+            <label class="toggle-row"><span>Garder ce changement dans la séance</span><input type="checkbox" id="rp-perm"></label>
+            ${planned.length ? `<p class="section-label">Tes remplacements prévus</p>${planned.map(item).join('')}` : ''}
+            ${similar.length ? `<p class="section-label">Exercices similaires</p>${similar.map(item).join('')}` : ''}
+            <button type="button" class="btn btn-ghost btn-block" data-search>Chercher dans tout le catalogue</button>
+          </div>
+        </div>`;
+      document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add('open'));
+      const all = [...planned, ...similar];
+      const done = v => { overlay.remove(); resolve(v); };
+      overlay.addEventListener('click', async e => {
+        if (e.target === overlay || e.target.closest('[data-close]')) return done(null);
+        const permanent = overlay.querySelector('#rp-perm').checked;
+        if (e.target.closest('[data-search]')) {
+          overlay.style.display = 'none';
+          const ex = await Editor.pickExercise({ title: `Remplacer ${cur.name}`, exclude: current.exercises.map(x => x.id) });
+          return done(ex ? { ex, permanent } : null);
+        }
+        const b = e.target.closest('.picker-item');
+        if (b) done({ ex: all.find(x => x.id === b.dataset.id), permanent });
+      });
+    });
+  }
+
+  async function addExercise() {
+    const ex = await Editor.pickExercise({ title: 'Ajouter un exercice', exclude: current.exercises.map(x => x.id) });
+    if (!ex) return;
+    const permanent = await confirmDialog('Ajouter aussi cet exercice à la séance pour les prochaines fois ?', { title: 'Garder dans la séance ?', confirmLabel: 'Oui, garder', danger: false });
+    const item = Editor.toSessionExercise(ex);
+    current.exercises.push({ ...item, addedDuringWorkout: true });
+    current.activeIndex = current.exercises.length - 1;
+    await DB.logEvent('exercise_added', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, exerciseName: ex.name, permanent });
+    if (permanent) await applyToSession(s => { s.exercises.push(item); }, 'workout_add');
+    await persistWorkoutState();
+    renderWorkout();
+  }
+
+  async function removeExercise(i) {
+    const cur = current.exercises[i];
+    const permanent = await confirmDialog(`Retirer « ${cur.name} » de cette séance. Le retirer aussi pour les prochaines fois ?`, { title: 'Retirer l\'exercice', confirmLabel: 'Aussi les prochaines fois', danger: true });
+    if (!permanent && !await confirmDialog(`Retirer « ${cur.name} » seulement aujourd'hui ?`, { title: 'Retirer aujourd\'hui', confirmLabel: 'Retirer', danger: false })) return;
+    current.exercises.splice(i, 1);
+    current.activeIndex = Math.max(0, Math.min(current.activeIndex, current.exercises.length - 1));
+    await DB.logEvent('exercise_removed', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: cur.id, exerciseName: cur.name, setsDone: setsDoneFor(cur), permanent });
+    if (permanent) await applyToSession(s => { s.exercises = s.exercises.filter(e => e.id !== cur.id && e.id !== cur.plannedId); }, 'workout_remove');
+    await persistWorkoutState();
+    renderWorkout();
+  }
+
+  // Changement d'exercice sans tout reconstruire : la nouvelle carte est
+  // préparée hors écran puis échangée d'un coup (plus de flash).
+  let switchToken = 0;
+  async function goTo(i) {
+    if (!current) return;
+    current.activeIndex = Math.max(0, Math.min(i, current.exercises.length - 1));
+    persistWorkoutState();
+    const root = document.getElementById('workout-content');
+    const slot = root.querySelector('#wk-card');
+    const chips = root.querySelectorAll('.ex-chip');
+    if (!slot || chips.length !== current.exercises.length) return renderWorkout();
+    const token = ++switchToken;
+    const k = current.activeIndex;
+    const card = await renderExerciseCard(current.exercises[k], k);
+    if (token !== switchToken || !current) return;
+    chips.forEach(c => {
+      const on = +c.dataset.i === k;
+      c.classList.toggle('active', on);
+      c.setAttribute('aria-selected', on);
+    });
+    root.querySelector('#wk-prev').disabled = k === 0;
+    root.querySelector('#wk-next').disabled = k === current.exercises.length - 1;
+    card.classList.add('card-enter');
+    slot.replaceChildren(card);
+    centerChip(root);
+    const scroller = root.closest('.modal') || root;
+    if (scroller.scrollTop > 0) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    updateProgressBar();
+  }
+
+  // Centre la puce active dans la bande, sans faire défiler l'écran
+  function centerChip(root) {
+    const strip = root.querySelector('.ex-strip');
+    const chip = strip && strip.querySelector('.ex-chip.active');
+    if (!chip) return;
+    strip.scrollTo({ left: chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
+  }
+
+  function nextIncomplete(from) {
+    const n = current.exercises.length;
+    for (let k = 1; k <= n; k++) {
+      const i = (from + k) % n;
+      if (!isExDone(current.exercises[i])) return i;
+    }
+    return -1;
+  }
+
   // ---- Rendu DOM ----
+  const fmtKg = n => n >= 1000 ? (Math.round(n / 100) / 10).toString().replace('.', ',') + ' t' : Math.round(n) + ' kg';
   function updateProgressBar() {
-    const bar = document.getElementById('workout-progress-fill');
-    if (!bar || !current) return;
+    if (!current) return;
     const totalSets = current.exercises.reduce((a, e) => a + (e.sets || 0), 0);
-    const doneSets = current.completedSets.length;
+    const doneSets = current.exercises.reduce((a, e) => a + Math.min(setsDoneFor(e), e.sets || 0), 0);
     const pct = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
-    bar.style.width = pct + '%';
-    const label = document.getElementById('workout-progress-label');
-    if (label) label.textContent = `${doneSets} / ${totalSets} sets`;
+    const bar = document.getElementById('workout-progress-fill');
+    if (bar) bar.style.width = pct + '%';
+    const sets = document.getElementById('wk-sets-val');
+    if (sets) sets.innerHTML = `${doneSets}<small>/${totalSets}</small>`;
+    const vol = document.getElementById('wk-vol-val');
+    if (vol) vol.textContent = fmtKg(current.completedSets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0));
+    document.querySelectorAll('.ex-chip').forEach(chip => {
+      const ex = current.exercises[+chip.dataset.i];
+      if (ex) chip.classList.toggle('done', isExDone(ex));
+    });
+    updateElapsed();
+  }
+
+  // Durée de la séance (rafraîchie toutes les 15 s)
+  let elapsedTimer = null;
+  function updateElapsed() {
+    const el = document.getElementById('wk-elapsed');
+    if (!el || !current) return;
+    const min = Math.max(0, Math.floor((Date.now() - new Date(current.startedAt).getTime()) / 60000));
+    el.textContent = min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}` : `${min} min`;
+  }
+  function startElapsed() {
+    clearInterval(elapsedTimer);
+    elapsedTimer = setInterval(() => { if (current) updateElapsed(); else clearInterval(elapsedTimer); }, 15000);
   }
 
   async function renderWorkout() {
     const root = document.getElementById('workout-content');
-    root.innerHTML = '';
+    if (!current) return;
+    const i = current.activeIndex;
+    const ex = current.exercises[i];
+    document.querySelector('#workout-modal .modal-bar h2').textContent = current.sessionName;
+    // Carte préparée avant d'écrire le DOM : l'écran n'est jamais vide
+    const card = ex ? await renderExerciseCard(ex, i) : null;
+    if (!current) return;
 
-    const totalSets = current.exercises.reduce((a, e) => a + (e.sets || 0), 0);
-
-    const header = document.createElement('div');
-    header.className = 'workout-header';
-    header.innerHTML = `
-      <h2>${current.sessionName}</h2>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 4px;">
-        <span class="small muted" id="workout-progress-label">0 / ${totalSets} sets</span>
-        <span class="small muted">${current.exercises.length} exercices</span>
+    root.innerHTML = `
+      <div class="workout-top">
+        <div class="wk-stats">
+          <div class="wk-stat"><span class="wk-stat-val" id="wk-elapsed">0 min</span><span class="wk-stat-lbl">Durée</span></div>
+          <div class="wk-stat"><span class="wk-stat-val" id="wk-sets-val">0</span><span class="wk-stat-lbl">Séries</span></div>
+          <div class="wk-stat"><span class="wk-stat-val" id="wk-vol-val">0 kg</span><span class="wk-stat-lbl">Volume</span></div>
+          <button type="button" class="icon-btn" id="wk-list" aria-label="Voir tous les exercices">${Icons.list}</button>
+        </div>
+        <div class="workout-progress"><div class="workout-progress-fill" id="workout-progress-fill"></div></div>
+        <div class="ex-strip" role="tablist" aria-label="Exercices de la séance">
+          ${current.exercises.map((e, k) => `
+            <button type="button" role="tab" class="ex-chip${k === i ? ' active' : ''}${isExDone(e) ? ' done' : ''}" data-i="${k}" aria-selected="${k === i}" aria-label="Exercice ${k + 1} : ${e.name}">
+              <span class="ex-chip-num">${k + 1}</span><span class="ex-chip-name">${e.name}</span>
+            </button>`).join('')}
+        </div>
       </div>
-      <div class="workout-progress"><div class="workout-progress-fill" id="workout-progress-fill" style="width:0%"></div></div>
+      <div id="wk-card"></div>
+      <button type="button" class="btn btn-ghost btn-block wk-add" id="wk-add">${Icons.plus} Ajouter un exercice</button>
+      <div class="wk-footer">
+        <button type="button" class="icon-btn" id="wk-prev" aria-label="Exercice précédent" ${i === 0 ? 'disabled' : ''}>${Icons.left}</button>
+        <button type="button" class="btn btn-primary" id="wk-finish">Terminer la séance</button>
+        <button type="button" class="icon-btn" id="wk-next" aria-label="Exercice suivant" ${i === current.exercises.length - 1 ? 'disabled' : ''}>${Icons.right}</button>
+      </div>
     `;
-    root.appendChild(header);
-
-    for (let i = 0; i < current.exercises.length; i++) {
-      const card = await renderExerciseCard(current.exercises[i], i);
-      root.appendChild(card);
-    }
-
-    const finishBtn = document.createElement('button');
-    finishBtn.className = 'btn btn-primary btn-block';
-    finishBtn.textContent = 'Terminer la séance';
-    finishBtn.addEventListener('click', () => promptFinish());
-    root.appendChild(finishBtn);
-
+    if (card) root.querySelector('#wk-card').appendChild(card);
+    else root.querySelector('#wk-card').innerHTML = '<div class="empty-state"><p>Aucun exercice. Ajoute-en un.</p></div>';
+    root.querySelectorAll('.ex-chip').forEach(c => c.addEventListener('click', () => goTo(+c.dataset.i)));
+    root.querySelector('#wk-prev').addEventListener('click', () => goTo(current.activeIndex - 1));
+    root.querySelector('#wk-next').addEventListener('click', () => goTo(current.activeIndex + 1));
+    root.querySelector('#wk-add').addEventListener('click', addExercise);
+    root.querySelector('#wk-finish').addEventListener('click', promptFinish);
+    root.querySelector('#wk-list').addEventListener('click', openExerciseList);
+    startElapsed();
+    centerChip(root);
     updateProgressBar();
+  }
+
+  // Liste complète : voir les prochains exercices, commencer par n'importe lequel
+  function openExerciseList() {
+    const overlay = document.createElement('div');
+    overlay.className = 'sheet-overlay';
+    overlay.innerHTML = `
+      <div class="sheet" role="dialog" aria-modal="true" aria-label="Exercices de la séance">
+        <div class="sheet-handle"></div>
+        <div class="sheet-bar"><h2>Exercices de la séance</h2>
+          <button type="button" class="icon-btn" data-close aria-label="Fermer">${Icons.x}</button></div>
+        <div class="sheet-body">
+          ${current.exercises.map((e, k) => {
+            const done = setsDoneFor(e);
+            const status = done >= e.sets ? 'Terminé' : done > 0 ? `${done}/${e.sets} séries` : 'À faire';
+            return `
+              <button type="button" class="list-ex${k === current.activeIndex ? ' active' : ''}${done >= e.sets ? ' done' : ''}" data-i="${k}">
+                <span class="list-ex-num">${k + 1}</span>
+                <span class="list-ex-main"><strong>${e.name}</strong><span class="small muted">${e.sets} × ${e.repsMin}-${e.repsMax}${e.isTime ? ' s' : ''} · ${status}</span></span>
+                ${Icons.right}
+              </button>`;
+          }).join('')}
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add('open'));
+    overlay.addEventListener('click', e => {
+      if (e.target === overlay || e.target.closest('[data-close]')) return overlay.remove();
+      const b = e.target.closest('.list-ex');
+      if (b) { overlay.remove(); goTo(+b.dataset.i); }
+    });
+  }
+
+  // Dernière séance terminée (hors séance en cours) pour un exercice
+  async function priorHistory(exId) {
+    const list = (await DB.getByIndex('sets', 'exerciseId', exId))
+      .filter(s => s.workoutId !== current.workoutId)
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (!list.length) return null;
+    const wid = list[0].workoutId;
+    const byIndex = new Map();
+    for (const s of list) {
+      if (s.workoutId !== wid) continue;
+      const k = s.setIndex ?? ('id' + s.id);
+      if (!byIndex.has(k)) byIndex.set(k, s);
+    }
+    return { exerciseId: exId, lastDate: list[0].date, lastSets: [...byIndex.values()].sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0)) };
   }
 
   async function renderExerciseCard(ex, index) {
     const card = document.createElement('section');
-    card.className = 'exercise-card';
+    card.className = 'card exercise-card';
+    const lastSession = await priorHistory(ex.id);
+    const hasPrior = !!lastSession;
+    const suggestion = hasPrior ? computeSuggestion(ex, lastSession) : null;
+    const levels = Activation.forExercise(ex);
+    const repsTarget = ex.isTime ? `${ex.repsMin}-${ex.repsMax} s` : `${ex.repsMin}-${ex.repsMax}`;
+    const swapped = ex.plannedId && ex.plannedId !== ex.id;
 
-    const lastSession = await DB.get('exercise_history', ex.id);
-    const lastSetsHtml = (lastSession && lastSession.lastSets &&
-                         lastSession.lastSets[0] &&
-                         lastSession.lastSets[0].workoutId !== current.workoutId)
-      ? renderLastSetsLine(lastSession.lastSets)
-      : '<p class="muted small">Premier passage sur cet exercice.</p>';
-
-    const hasPriorSession = lastSession && lastSession.lastSets &&
-      lastSession.lastSets[0] && lastSession.lastSets[0].workoutId !== current.workoutId;
-    const suggestion = hasPriorSession ? computeSuggestion(ex, lastSession) : null;
-    const repsTarget = ex.isTime
-      ? `${ex.repsMin}-${ex.repsMax} s`
-      : `${ex.repsMin}-${ex.repsMax} reps`;
-    const perSideLabel = ex.perSide ? ' / côté' : '';
-    const ezBadge = ex.ezBarOnly
-      ? `<span class="badge badge-warning">EZ uniquement</span>` : '';
-
-    // Résout les muscles depuis le catalogue si pas dans l'objet exercice
-    const cat = Exercises.getCatalogExercise(ex.id);
-    const muscles = (ex.muscles && ex.muscles.length) ? ex.muscles : (cat ? cat.muscles : []);
-    const hasMuscles = muscles && muscles.length > 0;
-
-    const muscleTags = muscles.map(m => {
-      const label = (typeof Stats !== 'undefined' && Stats.MUSCLE_LABELS?.[m]) || m;
-      return `<span class="muscle-tag">${label}</span>`;
-    }).join('');
-
+    const top = Body.rowsFrom(levels).slice(0, 3);
+    const lastSets = hasPrior ? lastSession.lastSets.slice().sort((x, y) => (x.setIndex ?? 0) - (y.setIndex ?? 0)) : [];
     card.innerHTML = `
-      <header class="exercise-head">
-        <h3>${index + 1}. ${ex.name}${perSideLabel}</h3>
-        ${ezBadge}
-        <div class="exercise-meta">
-          <span>${ex.sets} × ${repsTarget}</span>
-          <span>Repos ${formatRest(ex.rest)}</span>
-        </div>
-        ${muscleTags ? `<div class="muscle-tags">${muscleTags}</div>` : ''}
-        ${ex.note ? `<p class="exercise-note">${ex.note}</p>` : ''}
-        <div class="exercise-actions">
-          <a class="btn btn-ghost btn-small" href="${Exercises.buildYouTubeUrl(ex.name)}"
-             target="_blank" rel="noopener">Voir technique</a>
-        </div>
-      </header>
-      <div class="exercise-body${hasMuscles ? '' : ' no-anatomy'}">
-        ${hasMuscles ? '<div class="anatomy-wrap"></div>' : ''}
-        <div class="exercise-right">
-          <div class="last-session">${lastSetsHtml}</div>
-          ${suggestion ? `<div class="suggestion">${suggestion}</div>` : ''}
-          <div class="sets-list"></div>
+      <div class="ex-head">
+        <button type="button" class="ex-figure" aria-label="Voir les muscles de ${ex.name} en grand">${Body.pair(levels, { label: false })}</button>
+        <div class="ex-info">
+          <p class="eyebrow">Exercice ${index + 1}/${current.exercises.length}${swapped ? ' · <span class="accent">remplacé</span>' : ''}</p>
+          <h3 class="ex-name">${ex.name}${ex.perSide ? ' <span class="muted small">/ côté</span>' : ''}</h3>
+          <div class="target-chips">
+            <span class="tchip"><b>${ex.sets}</b> séries</span>
+            <span class="tchip"><b>${repsTarget}</b>${ex.isTime ? '' : ' reps'}</span>
+            <span class="tchip">${Icons.clock}<b>${formatRest(ex.rest)}</b></span>
+          </div>
+          <ul class="top-muscles">${top.map(r => `<li><i class="dot h${r.level}"></i><span class="tm-name">${r.name}</span><span class="tm-pct">${r.pct} %</span></li>`).join('')}</ul>
         </div>
       </div>
+      ${ex.note ? `<p class="ex-note">${ex.note}</p>` : ''}
+      ${suggestion ? `<div class="hint">${Icons.trend}<div><p class="hint-title">Conseil de progression</p><p class="hint-text">${suggestion}</p></div></div>` : ''}
+      <div class="sets-table" role="table" aria-label="Séries de ${ex.name}">
+        <div class="sets-head" role="row"><span aria-label="Série">#</span><span title="Ta série de la dernière fois">Avant</span><span>kg</span><span>${ex.isTime ? 'Sec.' : 'Reps'}</span><span></span></div>
+        <div class="sets-list"></div>
+      </div>
+      <button type="button" class="add-set" data-ex="add-set">${Icons.plus} Ajouter une série</button>
+      <div class="ex-actions">
+        <button type="button" class="act" data-ex="replace">${Icons.swap}<span>Remplacer</span></button>
+        <button type="button" class="act" data-ex="muscles">${Icons.tabSessions}<span>Muscles</span></button>
+        <a class="act" href="${Exercises.buildYouTubeUrl(ex.name)}" target="_blank" rel="noopener">${Icons.play}<span>Technique</span></a>
+        <button type="button" class="act danger" data-ex="remove">${Icons.trash}<span>Retirer</span></button>
+      </div>
+      <p class="small muted last-line">${hasPrior ? 'Dernier passage le ' + new Date(lastSets[0].date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : 'Premier passage sur cet exercice.'}</p>
     `;
-
-    if (hasMuscles) {
-      card.querySelector('.anatomy-wrap').appendChild(Exercises.buildAnatomySvg(muscles));
-    }
+    const openMuscles = () => Body.openSheet(ex.name, levels);
+    card.querySelector('.ex-figure').addEventListener('click', openMuscles);
+    card.querySelector('[data-ex="muscles"]').addEventListener('click', openMuscles);
+    card.querySelector('[data-ex="replace"]').addEventListener('click', () => replaceExercise(index));
+    card.querySelector('[data-ex="remove"]').addEventListener('click', () => removeExercise(index));
+    card.querySelector('[data-ex="add-set"]').addEventListener('click', async () => {
+      ex.sets = (ex.sets || 0) + 1;
+      await DB.logEvent('set_added', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, sets: ex.sets });
+      await persistWorkoutState();
+      card.querySelector('.sets-list').appendChild(buildSetRow(ex, ex.sets - 1, lastSets[lastSets.length - 1], lastSets[ex.sets - 1] || null));
+      card.querySelector('.tchip b').textContent = ex.sets;
+      updateProgressBar();
+    });
 
     const setsList = card.querySelector('.sets-list');
-    for (let s = 0; s < ex.sets; s++) {
-      setsList.appendChild(buildSetRow(ex, s));
-    }
-
+    for (let s = 0; s < ex.sets; s++) setsList.appendChild(buildSetRow(ex, s, lastSets[s] || lastSets[lastSets.length - 1], lastSets[s] || null));
     return card;
   }
 
-  function renderLastSetsLine(sets) {
-    const txt = sets.map(s => `${s.weight}kg × ${s.reps}`).join(' · ');
-    return `<p class="small"><strong>Dernier passage :</strong> ${txt}</p>`;
-  }
-
+  // Double progression basée sur TOUTES les séries de la dernière séance :
+  // on n'augmente la charge que si toutes les séries prévues ont été faites
+  // à la charge de travail ET au haut de la fourchette de reps.
+  // Charge de travail = la plus lourde utilisée (une série allégée en fin
+  // d'exercice ne fait donc plus monter la suggestion).
   function computeSuggestion(ex, lastSession) {
     if (!lastSession || !lastSession.lastSets || !lastSession.lastSets.length) return null;
-    const sets = lastSession.lastSets;
-    const allSetsCompleted = sets.length >= ex.sets;
-    const allHitMax = sets.every(s => s.reps >= ex.repsMax);
-    const top = sets[sets.length - 1];
+    // Seules les N premières séries comptent si la séance prévoit moins de
+    // séries qu'avant (ex. 4 → 3)
+    const sets = lastSession.lastSets.slice().sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0)).slice(0, Math.max(ex.sets || 1, 1));
+    const unit = ex.isTime ? 's' : ' reps';
+    const repsList = sets.map(s => s.reps).join('/');
+    const W = Math.max(...sets.map(s => s.weight || 0));
+    const fmt = n => String(n).replace('.', ',');
 
-    if (!allSetsCompleted) {
-      return `${sets.length}/${ex.sets} sets complétés — termine les ${ex.sets} sets avant de progresser.`;
+    if (sets.length < ex.sets) {
+      return `Dernière fois : ${sets.length}/${ex.sets} séries. Fais les ${ex.sets} séries à <strong>${fmt(W)} kg</strong> avant de monter.`;
     }
-    if (allHitMax) {
-      const cat = Exercises.getCatalogExercise(ex.id);
-      const equip = cat?.equipment || 'barbell';
-      if (equip === 'bodyweight') {
-        return `Tous les sets au max (${ex.repsMax}) — augmente les reps ou ajoute du lest.`;
-      }
-      const increments = { barbell: 2.5, dumbbell: 2, cable: 2.5, machine: 2.5 };
-      const inc = increments[equip] || 2.5;
-      const newWeight = Math.round((top.weight + inc) * 2) / 2;
-      return `${sets.length} sets tous à ${ex.repsMax} reps → essaie <strong>${newWeight} kg</strong> (+${inc})`;
+
+    // Exercice au poids du corps / gainage : on progresse en reps (ou secondes)
+    if (W === 0) {
+      const allMax = sets.every(s => s.reps >= ex.repsMax);
+      return allMax
+        ? `Toutes les séries à ${ex.repsMax}${unit} (${repsList}) → ajoute du lest ou une variante plus dure.`
+        : `Dernière fois : ${repsList}. Vise +1${ex.isTime ? '-5 s' : ' rep'} par série, jusqu'à ${ex.repsMax}${unit}.`;
     }
-    if (top.reps < ex.repsMin) {
-      return `Reps en dessous de la cible — garde la charge et vise ${ex.repsMin}+ reps.`;
+
+    const atW = sets.filter(s => (s.weight || 0) >= W);
+    const lighter = sets.filter(s => (s.weight || 0) < W);
+    const allAtMax = lighter.length === 0 && atW.every(s => s.reps >= ex.repsMax);
+    const cat = Exercises.getCatalogExercise(ex.id);
+    const equip = cat?.equipment || 'barbell';
+    const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[equip] || 2.5;
+
+    if (allAtMax) {
+      // ~2,5 % de la charge, jamais moins que le plus petit cran du matériel
+      const inc = Math.max(minInc, Math.round(W * 0.025 / minInc) * minInc);
+      const next = Math.round((W + inc) * 4) / 4;
+      return `${sets.length} séries à ${fmt(W)} kg × ${ex.repsMax} validées → essaie <strong>${fmt(next)} kg</strong> (+${fmt(inc)}) et vise ${ex.repsMin}+${unit}.`;
     }
-    return `Reste sur ${top.weight} kg, vise plus de reps (cible : ${ex.repsMax}).`;
+
+    if (lighter.length) {
+      const which = lighter.map(s => `série ${(s.setIndex ?? 0) + 1} à ${fmt(s.weight)} kg`).join(', ');
+      return `Tu as allégé (${which}). Reste à <strong>${fmt(W)} kg</strong> sur toutes les séries et vise ${ex.repsMax}${unit} partout avant d'augmenter.`;
+    }
+
+    const first = atW[0];
+    if (first && first.reps < ex.repsMin) {
+      // -10 % arrondi au cran inférieur du matériel
+      const down = Math.floor((W * 0.9) / minInc) * minInc;
+      return `Première série à ${first.reps}${unit}, sous la cible (${ex.repsMin}). Charge trop lourde : essaie <strong>${fmt(down)} kg</strong>.`;
+    }
+
+    const total = atW.reduce((a, s) => a + s.reps, 0);
+    const goal = ex.repsMax * ex.sets;
+    return `Reste à <strong>${fmt(W)} kg</strong> (dernière fois ${repsList}, ${total}/${goal}${unit}). Vise +1 rep sur une ou plusieurs séries.`;
   }
 
-  function buildSetRow(ex, setIndex) {
+  function buildSetRow(ex, setIndex, prev, sameSet = prev) {
     const row = document.createElement('div');
     row.className = 'set-row';
+    row.setAttribute('role', 'row');
+    const unit = ex.isTime ? 's' : 'reps';
+    const fmtPrev = sameSet ? `${String(sameSet.weight).replace('.', ',')} × ${sameSet.reps}` : '—';
     row.innerHTML = `
-      <span class="set-num">Set ${setIndex + 1}</span>
-      <input type="number" inputmode="decimal" step="0.5"
-             placeholder="kg" aria-label="Charge set ${setIndex + 1}">
-      <input type="number" inputmode="numeric"
-             placeholder="${ex.isTime ? 'sec' : 'reps'}" aria-label="Reps set ${setIndex + 1}">
-      <button class="btn btn-small validate-set" aria-label="Valider set">✓</button>
+      <span class="set-num">${setIndex + 1}</span>
+      <span class="set-prev">${fmtPrev}</span>
+      <input type="number" inputmode="decimal" step="0.25" placeholder="${prev ? prev.weight : 'kg'}" aria-label="Charge en kg, série ${setIndex + 1}">
+      <input type="number" inputmode="numeric" placeholder="${prev ? prev.reps : unit}" aria-label="${ex.isTime ? 'Secondes' : 'Répétitions'}, série ${setIndex + 1}">
+      <button type="button" class="validate-set" aria-label="Valider la série ${setIndex + 1}">${Icons.check}</button>
     `;
     const btn = row.querySelector('.validate-set');
     const inputs = row.querySelectorAll('input');
 
-    const existing = current.completedSets.find(
-      s => s.exerciseId === ex.id && s.setIndex === setIndex
-    );
+    const existing = current.completedSets.find(s => s.exerciseId === ex.id && s.setIndex === setIndex);
     let setRecordId = existing ? existing.id : null;
+    const markDone = (on) => {
+      row.classList.toggle('done', on);
+      inputs.forEach(i => i.disabled = on);
+      btn.setAttribute('aria-label', on ? `Série ${setIndex + 1} validée, toucher pour corriger` : `Valider la série ${setIndex + 1}`);
+    };
     if (existing) {
       inputs[0].value = existing.weight;
       inputs[1].value = existing.reps;
-      inputs.forEach(i => i.disabled = true);
-      row.classList.add('done');
-      btn.textContent = '✓ ok';
+      markDone(true);
     }
 
+    let busy = false;
     btn.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      try { await onValidate(); } finally { busy = false; }
+    });
+    async function onValidate() {
       if (row.classList.contains('done')) {
-        if (setRecordId) {
-          await DB.del('sets', setRecordId);
-          current.completedSets = current.completedSets.filter(s => s.id !== setRecordId);
-          setRecordId = null;
-        }
-        row.classList.remove('done');
-        inputs.forEach(i => i.disabled = false);
-        btn.textContent = '✓';
-        updateProgressBar();
+        if (setRecordId) { await unlogSet(ex.id, setRecordId); setRecordId = null; }
+        markDone(false);
         return;
       }
-      const w = inputs[0].value;
-      const r = inputs[1].value;
-      if (!r) { alert('Indique au moins les reps.'); return; }
-      setRecordId = await logSet(ex.id, setIndex, w, r);
-      row.classList.add('done');
-      inputs.forEach(i => i.disabled = true);
-      btn.textContent = '✓ ok';
-      const totalSetsAll = current.exercises.reduce((a, e) => a + (e.sets || 0), 0);
-      if (current.completedSets.length >= totalSetsAll) {
-        checkAllSetsCompleted();
+      // Champ vide = même valeur que la dernière fois (affichée en grisé)
+      const w = inputs[0].value !== '' ? inputs[0].value : (prev ? prev.weight : 0);
+      const r = inputs[1].value !== '' ? inputs[1].value : '';
+      if (!r) { alert(`Indique ${ex.isTime ? 'les secondes' : 'les reps'}.`); return; }
+      inputs[0].value = w;
+      setRecordId = await logSet(ex, setIndex, w, r);
+      markDone(true);
+
+      const allDone = current.exercises.every(isExDone);
+      if (allDone) { checkAllSetsCompleted(); return; }
+      if (isExDone(ex)) {
+        startTimer(current.restBetweenExercises || 150);
+        const next = nextIncomplete(current.exercises.indexOf(ex));
+        if (next >= 0) { showToast('Exercice terminé'); setTimeout(() => goTo(next), 600); }
       } else {
-        const isLastSetOfExercise = setIndex === ex.sets - 1;
-        const restTime = isLastSetOfExercise
-          ? (current.restBetweenExercises || 150)
-          : ex.rest;
-        startTimer(restTime);
+        startTimer(ex.rest);
       }
-    });
+    }
     return row;
   }
 
@@ -484,10 +743,10 @@ const Workout = (() => {
     return s ? `${m}'${s}` : `${m} min`;
   }
 
+
   function checkAllSetsCompleted() {
     if (!current) return;
-    const totalSets = current.exercises.reduce((a, e) => a + (e.sets || 0), 0);
-    if (current.completedSets.length >= totalSets) {
+    if (current.exercises.length && current.exercises.every(isExDone)) {
       cancelTimer();
       showBravoModal();
     }

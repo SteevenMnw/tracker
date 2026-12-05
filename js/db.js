@@ -1,11 +1,15 @@
 // ============================================================================
 // db.js — Wrapper IndexedDB basé sur des Promises
 // Stores : workouts, sets, measurements, settings, exercise_history,
-//          program_overrides, custom_sessions
+//          program_overrides, custom_sessions, custom_exercises, events
+// RÈGLE : toute évolution de schéma est ADDITIVE (jamais de suppression ni
+// de changement de keyPath) pour ne jamais perdre les données existantes.
 // ============================================================================
 
 const DB_NAME = 'TrackerDB';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
+const STORES = ['workouts', 'sets', 'measurements', 'settings',
+  'exercise_history', 'program_overrides', 'custom_sessions', 'custom_exercises', 'events'];
 let _dbPromise = null;
 
 function openDb() {
@@ -43,6 +47,12 @@ function openDb() {
       }
       if (!db.objectStoreNames.contains('custom_exercises')) {
         db.createObjectStore('custom_exercises', { keyPath: 'id' });
+      }
+      // v4 : journal des changements (séances modifiées, exos remplacés…)
+      if (!db.objectStoreNames.contains('events')) {
+        const s = db.createObjectStore('events', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('at', 'at');
+        s.createIndex('type', 'type');
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -83,12 +93,49 @@ async function setSetting(key, value) {
   return put('settings', { key, value });
 }
 
+// Journalise un changement pour qu'il apparaisse dans l'export JSON.
+// type : session_created | session_edited | session_imported | session_deleted
+//        | exercise_swapped | exercise_added | exercise_removed
+//        | week_plan_changed | workout_started | workout_finished …
+// Ne bloque jamais l'app : une erreur de journal est ignorée.
+async function logEvent(type, data = {}) {
+  try {
+    return await add('events', { at: new Date().toISOString(), type, ...data });
+  } catch (e) { console.warn('logEvent', e); return null; }
+}
+
 async function exportAll() {
-  const stores = ['workouts', 'sets', 'measurements', 'settings',
-                  'exercise_history', 'program_overrides', 'custom_sessions', 'custom_exercises'];
   const data = { version: DB_VERSION, exportedAt: new Date().toISOString() };
-  for (const s of stores) data[s] = await getAll(s);
+  for (const s of STORES) data[s] = await getAll(s);
   return data;
+}
+
+// Reconstruit le résumé « dernier passage » d'un exercice à partir de la
+// source de vérité (store 'sets'). Ne modifie QUE exercise_history (donnée
+// dérivée) : les séries elles-mêmes ne sont jamais touchées.
+// Dédoublonne par numéro de série (garde la plus récente) pour réparer les
+// historiques gonflés par l'ancien bug « dévalider / revalider ».
+async function rebuildExerciseHistory(exerciseId, allSets = null) {
+  const exSets = (allSets
+    ? allSets.filter(s => s.exerciseId === exerciseId)
+    : await getByIndex('sets', 'exerciseId', exerciseId))
+    .slice()
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (!exSets.length) {
+    await del('exercise_history', exerciseId);
+    return null;
+  }
+  const lastWorkoutId = exSets[0].workoutId;
+  const byIndex = new Map();
+  for (const s of exSets) {
+    if (s.workoutId !== lastWorkoutId) continue;
+    const k = s.setIndex ?? ('id' + s.id);
+    if (!byIndex.has(k)) byIndex.set(k, s); // exSets trié du plus récent au plus ancien
+  }
+  const lastSets = [...byIndex.values()].sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0));
+  const record = { exerciseId, lastDate: exSets[0].date, lastSets };
+  await put('exercise_history', record);
+  return record;
 }
 
 // Clé obligatoire des stores sans autoIncrement (sert à valider un fichier d'import)
@@ -103,8 +150,7 @@ const REQUIRED_KEYS = {
 // Vérifie qu'un fichier de sauvegarde est exploitable AVANT de toucher aux données.
 // Lève une erreur explicite sinon.
 function validateBackup(data) {
-  const stores = ['workouts', 'sets', 'measurements', 'settings',
-                  'exercise_history', 'program_overrides', 'custom_sessions', 'custom_exercises'];
+  const stores = STORES;
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error("Ce fichier n'est pas une sauvegarde Tracker.");
   }
@@ -160,14 +206,13 @@ async function requestPersistentStorage() {
 }
 
 async function resetAll() {
-  const stores = ['workouts', 'sets', 'measurements', 'settings',
-                  'exercise_history', 'program_overrides', 'custom_sessions', 'custom_exercises'];
-  for (const s of stores) await clear(s);
+  for (const s of STORES) await clear(s);
 }
 
 window.DB = {
   put, add, get, del, getAll, clear, getByIndex,
   getSetting, setSetting,
   exportAll, importAll, resetAll,
-  validateBackup, requestPersistentStorage,
+  validateBackup, requestPersistentStorage, rebuildExerciseHistory,
+  logEvent, STORES,
 };

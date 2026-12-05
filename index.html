@@ -7,7 +7,7 @@
 
   <!-- PWA manifest -->
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#0a0a0b">
+  <meta name="theme-color" content="#0E0F12">
 
   <!-- iOS PWA -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -29,6 +29,10 @@
 
     <!-- Séances (choix + création) -->
     <section id="screen-sessions" class="screen active" aria-label="Séances">
+    </section>
+
+    <!-- Semaine type -->
+    <section id="screen-week" class="screen" aria-label="Semaine type">
     </section>
 
     <!-- Historique -->
@@ -53,7 +57,7 @@
   <div id="workout-modal" class="modal" role="dialog" aria-modal="true" aria-label="Séance en cours">
     <div class="modal-bar">
       <h2>Séance en cours</h2>
-      <button class="btn btn-small btn-ghost" id="workout-abort" aria-label="Fermer">✕</button>
+      <button class="icon-btn" id="workout-abort" aria-label="Quitter la séance"><span data-icon="x"></span></button>
     </div>
     <div id="workout-content" class="modal-content"></div>
   </div>
@@ -135,22 +139,15 @@
   </div>
 
   <!-- Navigation onglets -->
-  <nav class="tab-bar" role="navigation" aria-label="Navigation principale">
-    <button class="tab-btn active" data-screen="sessions" aria-label="Séances">
-      <span class="icon">💪</span><span>Séances</span>
-    </button>
-    <button class="tab-btn" data-screen="history" aria-label="Historique">
-      <span class="icon">📋</span><span>Historique</span>
-    </button>
-    <button class="tab-btn" data-screen="stats" aria-label="Statistiques">
-      <span class="icon">📈</span><span>Stats</span>
-    </button>
-    <button class="tab-btn" data-screen="measurements" aria-label="Mensurations">
-      <span class="icon">📏</span><span>Mesures</span>
-    </button>
-    <button class="tab-btn" data-screen="settings" aria-label="Réglages">
-      <span class="icon">⚙️</span><span>Réglages</span>
-    </button>
+  <nav class="tab-bar" aria-label="Navigation principale">
+    <div class="tab-pill">
+      <button class="tab-btn active" data-screen="sessions" aria-label="Séances" aria-current="page"><span class="icon" data-icon="tabSessions"></span><span class="tab-label">Séances</span></button>
+      <button class="tab-btn" data-screen="week" aria-label="Semaine"><span class="icon" data-icon="tabWeek"></span><span class="tab-label">Semaine</span></button>
+      <button class="tab-btn" data-screen="history" aria-label="Historique"><span class="icon" data-icon="tabHistory"></span><span class="tab-label">Historique</span></button>
+      <button class="tab-btn" data-screen="stats" aria-label="Stats"><span class="icon" data-icon="tabStats"></span><span class="tab-label">Stats</span></button>
+      <button class="tab-btn" data-screen="measurements" aria-label="Mesures"><span class="icon" data-icon="tabMeasures"></span><span class="tab-label">Mesures</span></button>
+      <button class="tab-btn" data-screen="settings" aria-label="Réglages"><span class="icon" data-icon="tabSettings"></span><span class="tab-label">Réglages</span></button>
+    </div>
   </nav>
 
   <!-- Chart.js -->
@@ -161,6 +158,10 @@
   <script src="js/program.js" defer></script>
   <script src="js/exercises.js" defer></script>
   <script src="js/stats.js" defer></script>
+  <script src="js/icons.js" defer></script>
+  <script src="js/activation.js" defer></script>
+  <script src="js/body.js" defer></script>
+  <script src="js/editor.js" defer></script>
   <script src="js/workout.js" defer></script>
   <script src="js/app.js" defer></script>
 

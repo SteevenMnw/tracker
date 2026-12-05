@@ -144,6 +144,7 @@ async function getFullCatalog() {
 
 async function addCustomExercise(exercise) {
   await DB.put('custom_exercises', exercise);
+  if (window.Activation) Activation.registerCustom([exercise]);
 }
 
 // SVG anatomique

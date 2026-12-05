@@ -61,6 +61,8 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
+const APP_VERSION = '4.2';
+
 const App = (() => {
   let charts = {};
 
@@ -71,6 +73,8 @@ const App = (() => {
     document.documentElement.dataset.units = units;
     bindTabs();
     bindGlobal();
+    try { await Program.migrateLegacySessions(); } catch (e) { console.error('Migration séances', e); }
+    Activation.registerCustom(await DB.getAll('custom_exercises'));
     await renderSessions();
     registerServiceWorker();
     requestNotificationPermission();
@@ -78,6 +82,7 @@ const App = (() => {
   }
 
   function bindTabs() {
+    document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = Icons[el.dataset.icon] || ''; });
     document.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.screen));
     });
@@ -85,10 +90,14 @@ const App = (() => {
 
   function switchTab(name) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('active'); b.removeAttribute('aria-current'); });
     document.getElementById('screen-' + name).classList.add('active');
-    document.querySelector(`.tab-btn[data-screen="${name}"]`).classList.add('active');
+    const tab = document.querySelector(`.tab-btn[data-screen="${name}"]`);
+    tab.classList.add('active');
+    tab.setAttribute('aria-current', 'page');
+    window.scrollTo(0, 0);
     if (name === 'sessions') renderSessions();
+    if (name === 'week') renderWeek();
     if (name === 'history') renderHistory();
     if (name === 'stats') renderStats();
     if (name === 'measurements') renderMeasurements();
@@ -105,7 +114,7 @@ const App = (() => {
       // Proposer une sauvegarde juste après la séance (le clic sert de geste
       // utilisateur, requis par iOS pour ouvrir le menu de partage)
       if (await confirmDialog('Séance enregistrée sur ce téléphone. Envoyer une sauvegarde maintenant (mail, Drive, frère…) ?',
-          { title: '💾 Sauvegarder ?', confirmLabel: 'Sauvegarder', danger: false })) {
+          { title: 'Sauvegarder ?', confirmLabel: 'Sauvegarder', danger: false })) {
         await shareBackup();
       }
     });
@@ -159,179 +168,183 @@ const App = (() => {
   }
 
   // ======== SÉANCES ========
+  const DAY_NAMES = ['', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+  const todayIdx = () => (new Date().getDay() || 7);
+  const exMuscles = ex => {
+    const cat = Exercises.getCatalogExercise(ex.id);
+    return (cat && cat.muscles && cat.muscles.length) ? cat.muscles : (ex.muscles || []);
+  };
+
   async function renderSessions() {
     const root = document.getElementById('screen-sessions');
     const allSessions = await Program.getAllSessions();
     const workouts = (await DB.getAll('workouts')).filter(w => w.finished);
+    const weekPlan = await DB.getSetting('week_plan', {});
+    const pinnedIds = await DB.getSetting('pinned_sessions', []);
+    const hiddenIds = await DB.getSetting('hidden_sessions', []);
 
-    // Compute weekly count
     const now = new Date();
     const weekStart = new Date(now);
     weekStart.setDate(now.getDate() - now.getDay() + (now.getDay() === 0 ? -6 : 1));
     weekStart.setHours(0, 0, 0, 0);
     const thisWeekCount = workouts.filter(w => new Date(w.date) >= weekStart).length;
-    const totalCount = workouts.length;
+    const plannedPerWeek = Object.values(weekPlan).reduce((a, l) => a + (l || []).filter(id => allSessions[id] && !allSessions[id].archived && !hiddenIds.includes(id)).length, 0);
 
-    // Rappel de sauvegarde : jamais sauvegardé avec des séances, ou > 7 jours
     const lastBackupAt = await DB.getSetting('lastBackupAt', null);
     const age = backupAgeDays(lastBackupAt);
-    const needsBackup = totalCount > 0 && (age === null || age >= 7);
-    const backupBanner = needsBackup ? `
-      <div class="banner banner-warning backup-banner">
-        <span>💾 ${age === null ? 'Tes données ne sont sauvegardées nulle part.' : `Dernière sauvegarde il y a ${age} jours.`}</span>
-        <button class="btn btn-small btn-primary" id="backup-now">Sauvegarder</button>
-      </div>` : '';
+    const needsBackup = workouts.length > 0 && (age === null || age >= 7);
+
+    const isLive = sid => allSessions[sid] && !hiddenIds.includes(sid) && !allSessions[sid].archived;
+    const todayIds = (weekPlan[todayIdx()] || []).filter(isLive);
+    const archived = Object.values(allSessions).filter(s => s.archived)
+      .sort((a, b) => (b.archivedAt || '').localeCompare(a.archivedAt || ''));
+    const entries = Object.entries(allSessions)
+      .filter(([sid]) => isLive(sid))
+      .sort((a, b) => {
+        const rank = sid => todayIds.includes(sid) ? 0 : pinnedIds.includes(sid) ? 1 : 2;
+        return rank(a[0]) - rank(b[0]);
+      });
 
     let html = `
-      <h1 class="screen-title">Séances</h1>
-      ${backupBanner}
+      <header class="screen-head">
+        <div>
+          <p class="eyebrow">${DAY_NAMES[todayIdx()]} · ${todayIds.length ? 'séance prévue' : 'repos ou séance libre'}</p>
+          <h1 class="screen-title">Séances</h1>
+        </div>
+        <label class="icon-btn" aria-label="Importer une séance" title="Importer une séance">${Icons.download}
+          <input id="import-session" type="file" accept="application/json,.json" hidden>
+        </label>
+      </header>
       <div class="kpi-row">
-        <div class="kpi-card">
-          <span class="kpi-value">${thisWeekCount}</span>
-          <span class="kpi-label">Cette semaine</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-value">${totalCount}</span>
-          <span class="kpi-label">Total séances</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-value">${computeStreak(workouts)}</span>
-          <span class="kpi-label">Série (sem.)</span>
-        </div>
+        <div class="kpi-card"><span class="kpi-value">${thisWeekCount}${plannedPerWeek ? `<small>/${plannedPerWeek}</small>` : ''}</span><span class="kpi-label">Cette semaine</span></div>
+        <div class="kpi-card"><span class="kpi-value">${workouts.length}</span><span class="kpi-label">Séances au total</span></div>
+        <div class="kpi-card"><span class="kpi-value">${computeStreak(workouts)}<small> sem.</small></span><span class="kpi-label">Série en cours</span></div>
       </div>
+      ${needsBackup ? `
+      <div class="banner banner-warning backup-banner">
+        ${Icons.alert}<span>${age === null ? 'Tes données ne sont sauvegardées nulle part.' : `Dernière sauvegarde il y a ${age} jours.`}</span>
+        <button class="btn btn-small btn-warning" id="backup-now">Sauvegarder</button>
+      </div>` : ''}
     `;
 
-    const pinnedIds = await DB.getSetting('pinned_sessions', []);
-    const hiddenIds = await DB.getSetting('hidden_sessions', []);
-    const sessionEntries = Object.entries(allSessions)
-      .filter(([sid]) => !hiddenIds.includes(sid))
-      .sort((a, b) => {
-      const aPinned = pinnedIds.includes(a[0]) ? 0 : 1;
-      const bPinned = pinnedIds.includes(b[0]) ? 0 : 1;
-      return aPinned - bPinned;
-    });
-
-    for (const [sid, session] of sessionEntries) {
-      const isCustom = sid.startsWith('custom_');
+    let sectionShown = null;
+    for (const [sid, session] of entries) {
+      const isToday = todayIds.includes(sid);
+      const section = isToday ? "Prévu aujourd'hui" : 'Mes séances';
+      if (section !== sectionShown) { html += `<p class="section-label">${section}</p>`; sectionShown = section; }
       const isPinned = pinnedIds.includes(sid);
       const exCount = session.exercises.length;
-      const avgRest = exCount ? Math.round(session.exercises.reduce((a, e) => a + (e.rest || 0), 0) / exCount) : 0;
-      const restLabel = avgRest >= 60 ? Math.round(avgRest / 60) + ' min' : avgRest + 's';
       const totalSets = session.exercises.reduce((a, e) => a + (e.sets || 0), 0);
-
+      const minutes = Math.round(session.exercises.reduce((a, e) => a + (e.sets || 0) * (45 + (e.rest || 90)), 0) / 60);
       const muscleSet = new Set();
-      session.exercises.forEach(ex => {
-        const cat = Exercises.getCatalogExercise(ex.id);
-        const muscles = cat ? cat.muscles : (ex.muscles || []);
-        muscles.forEach(m => muscleSet.add(m));
-      });
-      const muscleLabels = [...muscleSet].slice(0, 5).map(m => Stats.MUSCLE_LABELS[m] || m);
-
+      session.exercises.forEach(ex => exMuscles(ex).slice(0, 2).forEach(m => muscleSet.add(m)));
+      const muscleLabels = [...muscleSet].slice(0, 4).map(m => Stats.MUSCLE_LABELS[m] || m);
+      const levels = Activation.forExercises(session.exercises);
       const lastWorkout = workouts.filter(w => w.sessionId === sid).sort((a, b) => b.date.localeCompare(a.date))[0];
-      const lastStr = lastWorkout ? timeAgo(lastWorkout.date) : null;
-      const focusType = (session.focus || '').toLowerCase().includes('force') ? 'force' : 'volume';
+      const focusType = (session.focus || session.name || '').toLowerCase().includes('force') ? 'force' : 'volume';
+      const days = Object.entries(weekPlan).filter(([, l]) => (l || []).includes(sid)).map(([d]) => DAY_NAMES[d].slice(0, 3));
 
       html += `
-        <div class="card session-card" data-stagger>
-          <div class="session-top-row">
-            <span class="session-type-badge session-type-${focusType}">${focusType === 'force' ? '🏋️ Force' : '🔥 Volume'}</span>
-            <div class="session-actions">
-              <button class="btn btn-tiny btn-ghost session-pin" data-sid="${sid}" title="${isPinned ? 'Désépingler' : 'Épingler'}">${isPinned ? '🔒' : '🔓'}</button>
-              ${!isPinned ? `<button class="btn btn-tiny btn-ghost session-delete" data-sid="${sid}" title="Supprimer">🗑️</button>` : ''}
+        <article class="card session-card${isToday ? ' is-today' : ''}" data-stagger>
+          <div class="session-main">
+            <button class="session-figure" data-act="muscles" data-sid="${sid}" aria-label="Voir les muscles de ${session.name}">${Body.pair(levels, { label: false })}</button>
+            <div class="session-info">
+              <div class="session-top-row">
+                <span class="session-type session-type-${focusType}">${focusType === 'force' ? 'Force' : 'Volume'}</span>
+                <span class="small muted">${lastWorkout ? timeAgo(lastWorkout.date) : 'Jamais faite'}</span>
+              </div>
+              <h2 class="session-name">${session.name}</h2>
+              <p class="small muted">${muscleLabels.join(' · ')}</p>
+              <p class="small">${exCount} exos · ${totalSets} séries · ~${minutes} min${days.length ? ' · ' + days.join(', ') : ''}</p>
             </div>
           </div>
-          <h2 style="margin:0 0 2px;font-size:19px;font-weight:700;">${session.name}</h2>
-          ${session.focus ? `<p class="muted small">${session.focus}</p>` : ''}
-          <div class="session-tags">
-            ${muscleLabels.map(m => `<span class="tag">${m}</span>`).join('')}
+          <div class="session-actions-row">
+            <button class="btn ${isToday ? 'btn-primary' : 'btn-secondary'} session-start" data-sid="${sid}">Commencer</button>
+            <button class="icon-btn" data-act="edit" data-sid="${sid}" aria-label="Modifier ${session.name}">${Icons.edit}</button>
+            <button class="icon-btn" data-act="share" data-sid="${sid}" aria-label="Partager ${session.name}">${Icons.share}</button>
+            <button class="icon-btn${isPinned ? ' active' : ''}" data-act="pin" data-sid="${sid}" aria-label="${isPinned ? 'Désépingler' : 'Épingler'}">${Icons.pin}</button>
+            <button class="icon-btn" data-act="archive" data-sid="${sid}" aria-label="Archiver ${session.name}">${Icons.archive}</button>
           </div>
-          <div class="session-meta-grid">
-            <div class="session-meta-item">
-              <span class="session-meta-icon">📋</span>
-              <span><strong>${exCount}</strong> exos</span>
-            </div>
-            <div class="session-meta-item">
-              <span class="session-meta-icon">🔁</span>
-              <span><strong>${totalSets}</strong> sets</span>
-            </div>
-            <div class="session-meta-item">
-              <span class="session-meta-icon">⏱️</span>
-              <span>${restLabel} repos</span>
-            </div>
-            ${lastStr ? `<div class="session-meta-item">
-              <span class="session-meta-icon">📅</span>
-              <span>${lastStr}</span>
-            </div>` : ''}
-          </div>
-          <button class="btn btn-primary btn-block session-start" data-sid="${sid}">
-            Commencer la séance
-          </button>
-        </div>
-      `;
+        </article>`;
     }
-
-    html += `<button class="btn btn-ghost btn-block" id="create-session-btn" style="margin-top:8px;">+ Créer une séance</button>`;
+    if (!entries.length) html += `<div class="empty-state"><p>Aucune séance active. Crée-en une, importe celle d'un ami ou restaure une séance archivée.</p></div>`;
+    html += `<button class="btn btn-ghost btn-block" id="create-session-btn">${Icons.plus} Créer une séance</button>`;
+    if (archived.length) {
+      html += `
+        <details class="archive-box">
+          <summary>${Icons.archive}<span>Séances archivées</span><span class="archive-count">${archived.length}</span>${Icons.down}</summary>
+          <p class="small muted archive-help">Ton historique reste rattaché à ces séances. Restaure-les pour les refaire.</p>
+          ${archived.map(a => {
+            const done = workouts.filter(w => w.sessionId === a.id);
+            const last = done.sort((x, y) => y.date.localeCompare(x.date))[0];
+            return `
+              <div class="archive-row">
+                <button class="archive-fig" data-act="muscles" data-sid="${a.id}" aria-label="Voir les muscles de ${a.name}">${Body.pair(Activation.forExercises(a.exercises), { label: false })}</button>
+                <div class="archive-info">
+                  <strong>${a.name}</strong>
+                  <span class="small muted">${done.length} fois · ${last ? 'dernière ' + timeAgo(last.date).toLowerCase() : 'jamais faite'}${a.archivedAt ? ' · archivée le ' + new Date(a.archivedAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</span>
+                </div>
+                <button class="btn btn-small btn-secondary" data-act="restore" data-sid="${a.id}">Restaurer</button>
+                <button class="icon-btn danger" data-act="delete" data-sid="${a.id}" aria-label="Supprimer définitivement ${a.name}">${Icons.trash}</button>
+              </div>`;
+          }).join('')}
+        </details>`;
+    }
     root.innerHTML = html;
 
-    root.querySelectorAll('.session-start').forEach(btn => {
-      btn.addEventListener('click', () => Workout.startSession(btn.dataset.sid));
-    });
-    root.querySelectorAll('.session-delete').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (await confirmDialog('Cette séance et tout son historique (sets, stats) seront supprimés.', { title: 'Supprimer la séance ?' })) {
-          const sid = btn.dataset.sid;
-          const deletedExIds = new Set();
-          const ws = (await DB.getAll('workouts')).filter(w => w.sessionId === sid);
-          for (const w of ws) {
-            const sets = await DB.getByIndex('sets', 'workoutId', w.id);
-            for (const s of sets) {
-              deletedExIds.add(s.exerciseId);
-              await DB.del('sets', s.id);
-            }
-            await DB.del('workouts', w.id);
-          }
-          // Clean exercise_history for exercises that no longer have sets
-          const remainingSets = await DB.getAll('sets');
-          const activeExIds = new Set(remainingSets.map(s => s.exerciseId));
-          for (const exId of deletedExIds) {
-            if (!activeExIds.has(exId)) {
-              await DB.del('exercise_history', exId);
-            }
-          }
-          if (sid.startsWith('custom_')) {
-            await Program.deleteCustomSession(sid);
-          } else {
-            const hidden = await DB.getSetting('hidden_sessions', []);
-            if (!hidden.includes(sid)) {
-              hidden.push(sid);
-              await DB.setSetting('hidden_sessions', hidden);
-            }
-          }
+    root.querySelectorAll('.session-start').forEach(btn => btn.addEventListener('click', () => Workout.startSession(btn.dataset.sid)));
+    root.querySelectorAll('[data-act]').forEach(btn => btn.addEventListener('click', async e => {
+      e.stopPropagation();
+      const sid = btn.dataset.sid;
+      const act = btn.dataset.act;
+      if (act === 'edit') Editor.open(sid, { onDone: renderSessions });
+      if (act === 'share') shareSession(sid);
+      if (act === 'muscles') openSessionMuscles(allSessions[sid]);
+      if (act === 'pin') {
+        const pins = await DB.getSetting('pinned_sessions', []);
+        await DB.setSetting('pinned_sessions', pins.includes(sid) ? pins.filter(p => p !== sid) : [...pins, sid]);
+        renderSessions();
+      }
+      if (act === 'archive' || act === 'restore') {
+        const archive = act === 'archive';
+        if (archive && !await confirmDialog('Elle quitte ta liste et ta semaine type, mais reste dans « Séances archivées » avec tout son historique. Tu pourras la restaurer.', { title: 'Archiver la séance ?', confirmLabel: 'Archiver', danger: false })) return;
+        const session = { ...allSessions[sid], archived: archive, archivedAt: archive ? new Date().toISOString() : null };
+        if (!archive) delete session.archivedAt;
+        await Program.saveCustomSession(session);
+        await DB.logEvent(archive ? 'session_archived' : 'session_restored', { sessionId: sid, sessionName: session.name });
+        if (archive) {
           const pins = await DB.getSetting('pinned_sessions', []);
           await DB.setSetting('pinned_sessions', pins.filter(p => p !== sid));
-          renderSessions();
+          const plan = await DB.getSetting('week_plan', {});
+          for (const d in plan) plan[d] = (plan[d] || []).filter(x => x !== sid);
+          await DB.setSetting('week_plan', plan);
         }
-      });
-    });
-    root.querySelectorAll('.session-pin').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const sid = btn.dataset.sid;
-        const pins = await DB.getSetting('pinned_sessions', []);
-        if (pins.includes(sid)) {
-          await DB.setSetting('pinned_sessions', pins.filter(p => p !== sid));
-        } else {
-          pins.push(sid);
-          await DB.setSetting('pinned_sessions', pins);
-        }
+        showToast(archive ? 'Séance archivée' : 'Séance restaurée');
         renderSessions();
-      });
-    });
-    document.getElementById('create-session-btn').addEventListener('click', () => openCreateSession());
+      }
+      if (act === 'delete') {
+        if (!await confirmDialog('La séance sera supprimée définitivement. Ton historique (séances faites, séries, stats) est conservé, mais il ne sera plus rattaché à une séance existante. Archiver suffit dans la plupart des cas.', { title: 'Supprimer définitivement ?', confirmLabel: 'Supprimer' })) return;
+        await DB.logEvent('session_deleted', { sessionId: sid, sessionName: allSessions[sid].name, before: allSessions[sid] });
+        await Program.deleteCustomSession(sid);
+        const pins = await DB.getSetting('pinned_sessions', []);
+        await DB.setSetting('pinned_sessions', pins.filter(p => p !== sid));
+        const plan = await DB.getSetting('week_plan', {});
+        for (const d in plan) plan[d] = (plan[d] || []).filter(x => x !== sid);
+        await DB.setSetting('week_plan', plan);
+        renderSessions();
+      }
+    }));
+    document.getElementById('create-session-btn').addEventListener('click', () => Editor.open(null, { onDone: renderSessions }));
+    document.getElementById('import-session').addEventListener('change', importSession);
     const backupNow = document.getElementById('backup-now');
-    if (backupNow) backupNow.addEventListener('click', async () => {
-      if (await shareBackup()) renderSessions();
+    if (backupNow) backupNow.addEventListener('click', async () => { if (await shareBackup()) renderSessions(); });
+  }
+
+  // Grand personnage + jauges pour une séance entière (cumul des exercices)
+  function openSessionMuscles(session) {
+    Body.openSheet(session.name, Activation.forExercises(session.exercises), {
+      eyebrow: 'Muscles de la séance',
+      note: "Pour chaque muscle : le pourcentage le plus élevé atteint sur l'ensemble des exercices.",
     });
   }
 
@@ -362,521 +375,371 @@ const App = (() => {
     return streak;
   }
 
-  // ======== CRÉATION DE SÉANCE (catalogue) ========
-  function openCreateSession() {
-    const modal = document.getElementById('workout-modal');
-    const root = document.getElementById('workout-content');
-    root.innerHTML = `
-      <h2>Nouvelle séance</h2>
-      <form id="create-session-form" class="create-form">
-        <label>Nom de la séance
-          <input type="text" id="cs-name" required placeholder="Ex: Push Day">
-        </label>
-        <label>Description courte
-          <input type="text" id="cs-focus" placeholder="Ex: Pecs, épaules, triceps">
-        </label>
-        <label>Repos entre exercices (sec)
-          <input type="number" id="cs-rest-between" value="150" min="0" step="15" inputmode="numeric">
-        </label>
-        <h3>Exercices</h3>
-        <div id="cs-exercises"></div>
-        <button type="button" class="btn btn-ghost btn-block" id="cs-add-exercise">+ Ajouter un exercice</button>
-        <div class="create-actions">
-          <button type="button" class="btn btn-ghost" id="cs-cancel">Annuler</button>
-          <button type="submit" class="btn btn-primary">Enregistrer</button>
-        </div>
-      </form>
-    `;
-    modal.classList.add('open');
+  // ======== SEMAINE TYPE ========
+  async function renderWeek() {
+    const root = document.getElementById('screen-week');
+    const allSessions = await Program.getAllSessions();
+    const plan = await DB.getSetting('week_plan', {});
+    const today = todayIdx();
+    const hiddenW = await DB.getSetting('hidden_sessions', []);
+    const isLiveW = id => allSessions[id] && !allSessions[id].archived && !hiddenW.includes(id);
 
-    document.getElementById('cs-add-exercise').addEventListener('click', () => openExercisePicker());
-    document.getElementById('cs-cancel').addEventListener('click', () => {
-      modal.classList.remove('open');
-      renderSessions();
-    });
-
-    document.getElementById('create-session-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = document.getElementById('cs-name').value.trim();
-      const focus = document.getElementById('cs-focus').value.trim();
-      if (!name) return;
-
-      const rows = document.querySelectorAll('.cs-exercise-row');
-      const exercises = [];
-      rows.forEach(row => {
-        const exId = row.dataset.exerciseId;
-        const exName = row.dataset.exerciseName;
-        if (!exId) return;
-        exercises.push({
-          id: exId,
-          name: exName,
-          sets: parseInt(row.querySelector('.cs-ex-sets').value) || 3,
-          repsMin: parseInt(row.querySelector('.cs-ex-rmin').value) || 8,
-          repsMax: parseInt(row.querySelector('.cs-ex-rmax').value) || 12,
-          rest: parseInt(row.querySelector('.cs-ex-rest').value) || 120,
-          muscles: JSON.parse(row.dataset.muscles || '[]'),
-          note: row.querySelector('.cs-ex-note')?.value.trim() || '',
-          isCompound: row.dataset.isCompound === 'true',
-          ezBarOnly: row.dataset.ezBarOnly === 'true',
-          perSide: row.dataset.perSide === 'true',
-          isTime: row.dataset.isTime === 'true',
-        });
-      });
-
-      if (!exercises.length) { alert('Ajoute au moins un exercice.'); return; }
-
-      const restBetween = parseInt(document.getElementById('cs-rest-between').value) || 150;
-      const session = { id: Program.generateId(), name, focus, exercises, restBetweenExercises: restBetween };
-      await Program.saveCustomSession(session);
-      modal.classList.remove('open');
-      renderSessions();
-    });
-  }
-
-  function addExerciseToForm(exercise) {
-    const container = document.getElementById('cs-exercises');
-    const cat = Exercises.getCatalogExercise(exercise.id) || exercise;
-    const div = document.createElement('div');
-    div.className = 'cs-exercise-row';
-    div.dataset.exerciseId = exercise.id;
-    div.dataset.exerciseName = exercise.name;
-    div.dataset.muscles = JSON.stringify(cat.muscles || exercise.muscles || []);
-    div.dataset.isCompound = String(cat.isCompound || false);
-    div.dataset.ezBarOnly = String(cat.ezBarOnly || false);
-    div.dataset.perSide = String(cat.perSide || false);
-    div.dataset.isTime = String(cat.isTime || false);
-
-    const muscleLabels = (cat.muscles || []).slice(0, 3).map(m => Stats.MUSCLE_LABELS[m] || m);
-
-    div.innerHTML = `
-      <div class="cs-exercise-header">
-        <div>
-          <strong>${exercise.name}</strong>
-          <div class="cs-muscle-tags">${muscleLabels.map(m => `<span class="tag tag-small">${m}</span>`).join('')}</div>
-        </div>
-        <button type="button" class="btn btn-tiny btn-ghost cs-remove-ex">✕</button>
-      </div>
-      <div class="cs-row-grid">
-        <label>Séries <input type="number" class="cs-ex-sets" value="3" min="1" inputmode="numeric"></label>
-        <label>Reps min <input type="number" class="cs-ex-rmin" value="8" min="1" inputmode="numeric"></label>
-        <label>Reps max <input type="number" class="cs-ex-rmax" value="12" min="1" inputmode="numeric"></label>
-        <label>Repos (s) <input type="number" class="cs-ex-rest" value="120" min="0" inputmode="numeric"></label>
-      </div>
-    `;
-    div.querySelector('.cs-remove-ex').addEventListener('click', () => div.remove());
-    container.appendChild(div);
-  }
-
-  async function openExercisePicker() {
-    const allExercises = await Exercises.getFullCatalog();
-    const overlay = document.createElement('div');
-    overlay.className = 'picker-overlay';
-    overlay.innerHTML = `
-      <div class="picker-dialog">
-        <div class="picker-header">
-          <h3>Choisir un exercice</h3>
-          <button class="btn btn-tiny btn-ghost picker-close">✕</button>
-        </div>
-        <input type="text" id="picker-search" class="picker-search" placeholder="Rechercher un exercice..." autofocus>
-        <div id="picker-list" class="picker-list"></div>
-        <div class="picker-footer">
-          <button class="btn btn-ghost btn-block" id="picker-create-new">+ Créer un nouvel exercice</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-
-    const listEl = overlay.querySelector('#picker-list');
-    const searchEl = overlay.querySelector('#picker-search');
-
-    function renderList(filter = '') {
-      const lower = filter.toLowerCase();
-      let html = '';
-      for (const cat of Exercises.CATEGORIES) {
-        const exs = allExercises.filter(e => (e.category === cat || (!e.category && cat === 'Autre')) && e.name.toLowerCase().includes(lower));
-        if (!exs.length) continue;
-        html += `<div class="picker-category">${cat}</div>`;
-        for (const ex of exs) {
-          const muscleLabels = (ex.muscles || []).slice(0, 3).map(m => Stats.MUSCLE_LABELS[m] || m);
-          html += `
-            <button type="button" class="picker-item" data-id="${ex.id}">
-              <span class="picker-item-name">${ex.name}</span>
-              <span class="picker-item-muscles">${muscleLabels.join(' · ')}</span>
-            </button>
-          `;
+    // Séries par muscle et par semaine (principal = 1, secondaire = 0,5)
+    const vol = {};
+    for (let d = 1; d <= 7; d++) {
+      for (const sid of plan[d] || []) {
+        const s = allSessions[sid];
+        if (!s || !isLiveW(sid)) continue;
+        for (const ex of s.exercises) {
+          const m = exMuscles(ex);
+          if (m[0]) vol[m[0]] = (vol[m[0]] || 0) + (ex.sets || 0);
+          if (m[1]) vol[m[1]] = (vol[m[1]] || 0) + (ex.sets || 0) * 0.5;
         }
       }
-      const others = allExercises.filter(e => !Exercises.CATEGORIES.includes(e.category) && e.name.toLowerCase().includes(lower));
-      if (others.length) {
-        html += `<div class="picker-category">Autre</div>`;
-        for (const ex of others) {
-          html += `<button type="button" class="picker-item" data-id="${ex.id}"><span class="picker-item-name">${ex.name}</span></button>`;
-        }
-      }
-      listEl.innerHTML = html || '<div class="empty-state"><p class="empty-state-icon">🔍</p><p>Aucun exercice trouvé.</p></div>';
-
-      listEl.querySelectorAll('.picker-item').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const ex = allExercises.find(e => e.id === btn.dataset.id);
-          if (ex) addExerciseToForm(ex);
-          overlay.remove();
-        });
-      });
     }
+    const volRows = Object.entries(vol).sort((a, b) => b[1] - a[1]);
+    const maxVol = Math.max(20, ...volRows.map(r => r[1]));
+    const sessionsCount = Object.values(plan).reduce((a, l) => a + (l || []).filter(isLiveW).length, 0);
 
-    renderList();
-    searchEl.addEventListener('input', () => renderList(searchEl.value));
-    overlay.querySelector('.picker-close').addEventListener('click', () => overlay.remove());
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+    let html = `
+      <header class="screen-head">
+        <div><p class="eyebrow">${sessionsCount} séance${sessionsCount > 1 ? 's' : ''} par semaine</p><h1 class="screen-title">Semaine type</h1></div>
+      </header>
+      <div class="week-list">`;
+    for (let d = 1; d <= 7; d++) {
+      const ids = (plan[d] || []).filter(isLiveW);
+      html += `
+        <div class="card week-day${d === today ? ' is-today' : ''}">
+          <div class="week-day-name"><strong>${DAY_NAMES[d]}</strong>${d === today ? '<span class="tag tag-accent">Aujourd\'hui</span>' : ''}</div>
+          <div class="week-day-items">
+            ${ids.length ? ids.map(id => `
+              <span class="week-chip">${allSessions[id].name}
+                <button type="button" class="week-chip-x" data-day="${d}" data-del="${id}" aria-label="Retirer ${allSessions[id].name} du ${DAY_NAMES[d]}">${Icons.x}</button>
+              </span>`).join('') : '<span class="small muted">Repos</span>'}
+          </div>
+          <button type="button" class="icon-btn" data-day="${d}" data-add aria-label="Ajouter une séance le ${DAY_NAMES[d]}">${Icons.plus}</button>
+        </div>`;
+    }
+    html += `</div>`;
+    if (volRows.length) {
+      html += `
+        <p class="section-label">Séries par muscle et par semaine</p>
+        <div class="card vol-card">
+          ${volRows.map(([m, v]) => `
+            <div class="vol-row">
+              <span class="vol-name">${Stats.MUSCLE_LABELS[m] || m}</span>
+              <div class="vol-bar"><span style="width:${Math.round(v / maxVol * 100)}%" class="${v < 10 ? 'low' : v > 22 ? 'high' : ''}"></span></div>
+              <span class="vol-val">${String(Math.round(v * 2) / 2).replace('.', ',')}</span>
+            </div>`).join('')}
+          <p class="small muted">Repère hypertrophie : environ 10 à 20 séries dures par muscle et par semaine. Un muscle secondaire compte pour une demi-série.</p>
+        </div>`;
+    } else {
+      html += `<div class="empty-state"><p>Place tes séances sur les jours où tu t'entraînes. Elles apparaîtront en haut de l'écran Séances le jour venu.</p></div>`;
+    }
+    root.innerHTML = html;
 
-    overlay.querySelector('#picker-create-new').addEventListener('click', () => {
-      overlay.remove();
-      openCreateExercise();
-    });
+    const save = async (next, change) => {
+      await DB.logEvent('week_plan_changed', { before: plan, after: next, ...change });
+      await DB.setSetting('week_plan', next);
+      renderWeek();
+    };
+    root.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+      const d = b.dataset.day;
+      const next = JSON.parse(JSON.stringify(plan));
+      next[d] = (next[d] || []).filter(x => x !== b.dataset.del);
+      save(next, { action: 'remove', day: +d, sessionId: b.dataset.del });
+    }));
+    root.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', async () => {
+      const d = b.dataset.day;
+      const sid = await pickSessionForDay(allSessions, DAY_NAMES[d], plan[d] || []);
+      if (!sid) return;
+      const next = JSON.parse(JSON.stringify(plan));
+      next[d] = [...(next[d] || []), sid];
+      save(next, { action: 'add', day: +d, sessionId: sid });
+    }));
   }
 
-  function openCreateExercise() {
-    const overlay = document.createElement('div');
-    overlay.className = 'picker-overlay';
-    const muscleOptions = Object.entries(Stats.MUSCLE_LABELS)
-      .map(([k, v]) => `<label class="muscle-check"><input type="checkbox" value="${k}"> ${v}</label>`)
-      .join('');
-
-    overlay.innerHTML = `
-      <div class="picker-dialog">
-        <div class="picker-header">
-          <h3>Nouvel exercice</h3>
-          <button class="btn btn-tiny btn-ghost picker-close">✕</button>
-        </div>
-        <form id="new-exercise-form" class="create-form" style="padding:0 16px 16px;">
-          <label>Nom de l'exercice <input type="text" id="ne-name" required placeholder="Ex: Cable fly unilatéral"></label>
-          <label>Catégorie
-            <select id="ne-category">
-              ${Exercises.CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('')}
-            </select>
-          </label>
-          <div class="ne-muscles-section">
-            <p class="small muted">Muscles ciblés :</p>
-            <div class="muscle-grid">${muscleOptions}</div>
+  function pickSessionForDay(allSessions, dayName, already) {
+    return new Promise(resolve => {
+      const list = Object.values(allSessions).filter(s => !already.includes(s.id) && !s.archived);
+      const overlay = document.createElement('div');
+      overlay.className = 'sheet-overlay';
+      overlay.innerHTML = `
+        <div class="sheet" role="dialog" aria-modal="true" aria-label="Séance du ${dayName}">
+          <div class="sheet-handle"></div>
+          <div class="sheet-bar"><h2>${dayName}</h2>
+            <button type="button" class="icon-btn" data-close aria-label="Fermer">${Icons.x}</button></div>
+          <div class="sheet-body">
+            ${list.length ? list.map(s => `
+              <button type="button" class="picker-item" data-id="${s.id}">
+                <span class="picker-item-name">${s.name}</span>
+                <span class="picker-item-muscles">${s.exercises.length} exercices</span>
+              </button>`).join('') : '<p class="muted">Aucune autre séance. Crée-en une dans l\'onglet Séances.</p>'}
           </div>
-          <label class="toggle-row" style="border:none;padding:8px 0;">
-            <span>Exercice composé</span>
-            <input type="checkbox" id="ne-compound">
-          </label>
-          <button type="submit" class="btn btn-primary btn-block">Créer et ajouter</button>
-        </form>
-      </div>
-    `;
-    document.body.appendChild(overlay);
-
-    overlay.querySelector('.picker-close').addEventListener('click', () => overlay.remove());
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
-
-    overlay.querySelector('#new-exercise-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const name = overlay.querySelector('#ne-name').value.trim();
-      if (!name) return;
-      const category = overlay.querySelector('#ne-category').value;
-      const muscles = [...overlay.querySelectorAll('.muscle-check input:checked')].map(c => c.value);
-      const isCompound = overlay.querySelector('#ne-compound').checked;
-      const id = 'user_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
-      const exercise = { id, name, muscles, isCompound, category };
-      await Exercises.addCustomExercise(exercise);
-      addExerciseToForm(exercise);
-      overlay.remove();
+        </div>`;
+      document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add('open'));
+      overlay.addEventListener('click', e => {
+        if (e.target === overlay || e.target.closest('[data-close]')) { overlay.remove(); return resolve(null); }
+        const b = e.target.closest('.picker-item');
+        if (b) { overlay.remove(); resolve(b.dataset.id); }
+      });
     });
   }
 
   // ======== HISTORIQUE ========
   async function renderHistory() {
     const root = document.getElementById('screen-history');
-    const allWorkouts = (await DB.getAll('workouts'))
-      .sort((a, b) => b.date.localeCompare(a.date));
-    const pendingWorkouts = allWorkouts.filter(w => !w.finished);
+    const allWorkouts = (await DB.getAll('workouts')).sort((a, b) => b.date.localeCompare(a.date));
+    const pending = allWorkouts.filter(w => !w.finished);
     const workouts = allWorkouts.filter(w => w.finished);
+    const allSets = await DB.getAll('sets');
+    const setsByWorkout = {};
+    for (const s of allSets) (setsByWorkout[s.workoutId] = setsByWorkout[s.workoutId] || []).push(s);
 
-    let html = '<h1 class="screen-title">Historique</h1>';
+    const totalVol = workouts.reduce((a, w) => a + (w.totalVolume || 0), 0);
+    const totalSets = workouts.reduce((a, w) => a + (w.totalSets || 0), 0);
+    const fmtT = v => v >= 1000 ? `${Math.round(v / 1000).toLocaleString('fr-FR')}<small> t</small>` : `${Math.round(v)}<small> kg</small>`;
 
-    // Séances en cours
-    if (pendingWorkouts.length) {
-      for (const pw of pendingWorkouts) {
-        const sets = await DB.getByIndex('sets', 'workoutId', pw.id);
-        html += `
-          <div class="card history-card pending-card" data-stagger>
-            <div class="history-card-head">
-              <div class="history-card-info">
-                <h3>${pw.sessionName || pw.sessionId} <span class="tag tag-small" style="background:var(--warning);color:#000;">En cours</span></h3>
-                <div class="history-card-stats">
-                  <span class="history-stat">🔁 ${sets.length} sets</span>
-                  <span class="history-stat">${timeAgo(pw.date)}</span>
-                </div>
-              </div>
-              <div class="history-actions">
-                <button class="btn btn-small btn-primary resume-workout" data-wid="${pw.id}">Reprendre</button>
-                <button class="btn btn-tiny btn-ghost history-delete" data-wid="${pw.id}">🗑️</button>
-              </div>
-            </div>
+    let html = `
+      <header class="screen-head">
+        <div><p class="eyebrow">${workouts.length ? `${workouts.length} séance${workouts.length > 1 ? 's' : ''} terminée${workouts.length > 1 ? 's' : ''}` : 'Aucune séance'}</p>
+        <h1 class="screen-title">Historique</h1></div>
+      </header>`;
+
+    for (const pw of pending) {
+      const n = (setsByWorkout[pw.id] || []).length;
+      html += `
+        <article class="card hist-pending">
+          <div class="hist-pending-main">
+            <span class="tag tag-warning">En cours</span>
+            <h3>${escapeHtml(pw.sessionName || pw.sessionId)}</h3>
+            <p class="small muted">${n} série${n > 1 ? 's' : ''} · commencée ${timeAgo(pw.date).toLowerCase()}</p>
           </div>
-        `;
-      }
-    }
-
-    if (!workouts.length && !pendingWorkouts.length) {
-      html += `<div class="empty-state-card">
-        <p class="empty-state-icon">📋</p>
-        <p class="empty-state-text">Aucune séance enregistrée</p>
-        <p class="empty-state-sub">Commence une séance pour la voir apparaître ici.</p>
-      </div>`;
-      root.innerHTML = html;
-      return;
+          <div class="hist-pending-actions">
+            <button class="btn btn-primary btn-small resume-workout" data-wid="${pw.id}">Reprendre</button>
+            <button class="icon-btn danger history-delete" data-wid="${pw.id}" aria-label="Supprimer la séance en cours">${Icons.trash}</button>
+          </div>
+        </article>`;
     }
 
     if (!workouts.length) {
+      if (!pending.length) html += `<div class="empty-state"><p>Aucune séance enregistrée.<br>Commence une séance pour la voir apparaître ici.</p></div>`;
       root.innerHTML = html;
       bindHistoryListeners(root);
       return;
     }
 
-    // Summary KPIs
-    const totalVol = workouts.reduce((a, w) => a + (w.totalVolume || 0), 0);
-    const totalSets = workouts.reduce((a, w) => a + (w.totalSets || 0), 0);
     html += `
       <div class="kpi-row">
-        <div class="kpi-card">
-          <span class="kpi-value">${workouts.length}</span>
-          <span class="kpi-label">Séances</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-value">${totalSets}</span>
-          <span class="kpi-label">Sets totaux</span>
-        </div>
-        <div class="kpi-card">
-          <span class="kpi-value">${totalVol >= 1000 ? Math.round(totalVol / 1000) + 'T' : Math.round(totalVol)}</span>
-          <span class="kpi-label">Volume (kg)</span>
-        </div>
-      </div>
-    `;
+        <div class="kpi-card"><span class="kpi-value">${workouts.length}</span><span class="kpi-label">Séances</span></div>
+        <div class="kpi-card"><span class="kpi-value">${totalSets.toLocaleString('fr-FR')}</span><span class="kpi-label">Séries</span></div>
+        <div class="kpi-card"><span class="kpi-value">${fmtT(totalVol)}</span><span class="kpi-label">Volume total</span></div>
+      </div>`;
 
-    // Group by date
-    let lastDateGroup = '';
+    let lastMonth = '';
     for (const w of workouts) {
       const d = new Date(w.date);
-      const dateGroup = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-      if (dateGroup !== lastDateGroup) {
-        html += `<div class="history-date-header">${dateGroup}</div>`;
-        lastDateGroup = dateGroup;
+      const month = d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+      if (month !== lastMonth) {
+        const n = workouts.filter(x => new Date(x.date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) === month).length;
+        html += `<p class="section-label hist-month">${month}<span>${n} séance${n > 1 ? 's' : ''}</span></p>`;
+        lastMonth = month;
       }
-
-      const vol = w.totalVolume ? Math.round(w.totalVolume).toLocaleString('fr-FR') + ' kg' : '—';
+      const sets = setsByWorkout[w.id] || [];
+      const exIds = [...new Set(sets.map(s => s.exerciseId))];
+      const act = Activation.forExercises(exIds.map(id => ({ id })));
       const duration = formatDuration(w.date, w.finishedAt);
-      const maxVol = Math.max(...workouts.map(x => x.totalVolume || 0), 1);
-      const volPercent = Math.round(((w.totalVolume || 0) / maxVol) * 100);
-
+      const vol = w.totalVolume ? Math.round(w.totalVolume).toLocaleString('fr-FR') + ' kg' : '—';
+      const swaps = (w.swaps || []).length;
       html += `
-        <div class="card history-card" data-stagger>
-          <div class="history-card-head">
-            <div class="history-card-info">
-              <h3>${w.sessionName || w.sessionId}</h3>
-              <div class="history-card-stats">
-                <span class="history-stat">🔁 ${w.totalSets || 0} sets</span>
-                <span class="history-stat">🏋️ ${vol}</span>
-                ${duration ? `<span class="history-stat">⏱️ ${duration}</span>` : ''}
-              </div>
-            </div>
-            <div class="history-actions">
-              <button class="btn btn-small btn-ghost history-view" data-wid="${w.id}">Détails</button>
-              <button class="btn btn-tiny btn-ghost history-delete" data-wid="${w.id}">🗑️</button>
-            </div>
-          </div>
-          <div class="history-vol-bar"><div class="history-vol-fill" style="width:${volPercent}%"></div></div>
-          ${w.note ? `<p class="small muted" style="margin-top:8px;font-style:italic;">${w.note}</p>` : ''}
-        </div>
-      `;
+        <button type="button" class="card hist-card history-view" data-wid="${w.id}" aria-label="Voir la séance ${escapeHtml(w.sessionName || '')} du ${d.toLocaleDateString('fr-FR')}">
+          <span class="hist-date"><b>${d.getDate()}</b><small>${d.toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '')}</small></span>
+          <span class="hist-main">
+            <span class="hist-title">${escapeHtml(w.sessionName || w.sessionId)}</span>
+            <span class="hist-stats">
+              <span>${exIds.length} exos</span><span>${w.totalSets || sets.length} séries</span><span>${vol}</span>${duration ? `<span>${duration}</span>` : ''}
+            </span>
+            ${swaps ? `<span class="hist-flag">${Icons.swap} ${swaps} remplacement${swaps > 1 ? 's' : ''}</span>` : ''}
+            ${w.note ? `<span class="hist-note">« ${escapeHtml(w.note)} »</span>` : ''}
+          </span>
+          <span class="hist-fig">${Body.pair(act, { label: false })}</span>
+        </button>`;
     }
-
     root.innerHTML = html;
     bindHistoryListeners(root);
   }
 
   async function deleteWorkoutFull(wid) {
+    const workout = await DB.get('workouts', wid);
     const sets = await DB.getByIndex('sets', 'workoutId', wid);
+    await DB.logEvent('workout_deleted', { workoutId: wid, sessionId: workout && workout.sessionId, sessionName: workout && workout.sessionName, date: workout && workout.date, sets: sets.length });
     const deletedExIds = new Set(sets.map(s => s.exerciseId));
     for (const s of sets) await DB.del('sets', s.id);
     await DB.del('workouts', wid);
     const remainingSets = await DB.getAll('sets');
-    for (const exId of deletedExIds) {
-      const exSets = remainingSets
-        .filter(s => s.exerciseId === exId)
-        .sort((a, b) => b.date.localeCompare(a.date));
-      if (!exSets.length) {
-        await DB.del('exercise_history', exId);
-      } else {
-        const lastWorkoutId = exSets[0].workoutId;
-        const lastSets = exSets.filter(s => s.workoutId === lastWorkoutId)
-          .sort((a, b) => a.setIndex - b.setIndex);
-        await DB.put('exercise_history', {
-          exerciseId: exId,
-          lastDate: lastSets[0].date,
-          lastSets,
-        });
-      }
-    }
+    for (const exId of deletedExIds) await DB.rebuildExerciseHistory(exId, remainingSets);
   }
 
   function bindHistoryListeners(root) {
-    root.querySelectorAll('.resume-workout').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        await Workout.resumeSession(parseInt(btn.dataset.wid));
-      });
-    });
-    root.querySelectorAll('.history-view').forEach(btn => {
-      btn.addEventListener('click', () => openWorkoutDetail(parseInt(btn.dataset.wid)));
-    });
-    root.querySelectorAll('.history-delete').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (await confirmDialog('Cette séance et tous ses sets seront supprimés.', { title: 'Supprimer de l\'historique ?' })) {
-          await deleteWorkoutFull(parseInt(btn.dataset.wid));
-          renderHistory();
-        }
-      });
-    });
+    root.querySelectorAll('.resume-workout').forEach(btn => btn.addEventListener('click', () => Workout.resumeSession(parseInt(btn.dataset.wid))));
+    root.querySelectorAll('.history-view').forEach(btn => btn.addEventListener('click', () => openWorkoutDetail(parseInt(btn.dataset.wid))));
+    root.querySelectorAll('.history-delete').forEach(btn => btn.addEventListener('click', async e => {
+      e.stopPropagation();
+      if (await confirmDialog('Cette séance et toutes ses séries seront supprimées.', { title: 'Supprimer de l\'historique ?' })) {
+        await deleteWorkoutFull(parseInt(btn.dataset.wid));
+        renderHistory();
+      }
+    }));
   }
 
+  // Fiche d'une séance passée : lecture, puis mode « Modifier » pour corriger
+  // charges, reps, supprimer une série, la note. Chaque correction est
+  // journalisée (events) pour l'export JSON.
   async function openWorkoutDetail(workoutId) {
     const workout = await DB.get('workouts', workoutId);
     if (!workout) return;
-    const sets = await DB.getByIndex('sets', 'workoutId', workoutId);
-
-    const byExercise = {};
-    for (const s of sets) {
-      if (!byExercise[s.exerciseId]) {
-        byExercise[s.exerciseId] = { name: s.exerciseName, sets: [] };
-      }
-      byExercise[s.exerciseId].sets.push(s);
-    }
-    for (const exId of Object.keys(byExercise)) {
-      byExercise[exId].sets.sort((a, b) => a.setIndex - b.setIndex);
-    }
-
-    let exerciseOrder = Object.keys(byExercise);
-    const allSessions = await Program.getAllSessions();
-    const session = allSessions[workout.sessionId];
-    if (session && session.exercises) {
-      const sessionOrder = session.exercises.map(e => e.id);
-      exerciseOrder.sort((a, b) => {
-        const ia = sessionOrder.indexOf(a);
-        const ib = sessionOrder.indexOf(b);
-        if (ia === -1 && ib === -1) return 0;
-        if (ia === -1) return 1;
-        if (ib === -1) return -1;
-        return ia - ib;
-      });
-    }
-
-    const modal = document.getElementById('workout-modal');
-    const root = document.getElementById('workout-content');
+    let sets = await DB.getByIndex('sets', 'workoutId', workoutId);
+    const fmt = n => String(n).replace('.', ',');
     const d = new Date(workout.date);
-    const dateStr = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const vol = workout.totalVolume ? Math.round(workout.totalVolume).toLocaleString('fr-FR') + ' kg' : '—';
-    const duration = formatDuration(workout.date, workout.finishedAt);
 
-    let html = `
-      <div class="detail-header">
-        <h2>${workout.sessionName || workout.sessionId}</h2>
-        <p class="muted small">${dateStr}</p>
-        <div class="kpi-row" style="margin-top:12px;">
-          <div class="kpi-card kpi-card-mini">
-            <span class="kpi-value">${sets.length}</span>
-            <span class="kpi-label">Sets</span>
+    const overlay = document.createElement('div');
+    overlay.className = 'sheet-overlay editor-overlay detail-overlay';
+    document.body.appendChild(overlay);
+    let editing = false;
+
+    const order = () => {
+      const seen = [];
+      const planned = (workout.performedOrder || []).concat((workout.exercises || []).map(e => e.id));
+      for (const id of planned) if (!seen.includes(id) && sets.some(s => s.exerciseId === id)) seen.push(id);
+      for (const s of sets.slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''))) if (!seen.includes(s.exerciseId)) seen.push(s.exerciseId);
+      return seen;
+    };
+
+    function draw() {
+      const ids = order();
+      const vol = sets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0);
+      const duration = formatDuration(workout.date, workout.finishedAt);
+      const act = Activation.forExercises(ids.map(id => ({ id })));
+      const swapOf = {};
+      for (const sw of workout.swaps || []) swapOf[sw.toId] = sw;
+      overlay.innerHTML = `
+        <div class="sheet editor-sheet detail-sheet" role="dialog" aria-modal="true" aria-label="Séance du ${d.toLocaleDateString('fr-FR')}">
+          <div class="sheet-bar">
+            <button type="button" class="icon-btn" data-act="close" aria-label="Fermer">${Icons.left}</button>
+            <div class="detail-title"><p class="eyebrow">${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p><h2>${escapeHtml(workout.sessionName || workout.sessionId)}</h2></div>
+            <button type="button" class="btn btn-small ${editing ? 'btn-primary' : 'btn-secondary'}" data-act="edit">${editing ? `${Icons.check} Terminé` : `${Icons.edit} Modifier`}</button>
           </div>
-          <div class="kpi-card kpi-card-mini">
-            <span class="kpi-value">${vol}</span>
-            <span class="kpi-label">Volume</span>
+          <div class="detail-summary">
+            <button type="button" class="detail-fig" data-act="muscles" aria-label="Voir les muscles travaillés">${Body.pair(act, { label: false })}</button>
+            <div class="detail-kpis">
+              <div><b>${duration || '—'}</b><span>Durée</span></div>
+              <div><b>${sets.length}</b><span>Séries</span></div>
+              <div><b>${Math.round(vol).toLocaleString('fr-FR')}<small> kg</small></b><span>Volume</span></div>
+              <div><b>${ids.length}</b><span>Exercices</span></div>
+            </div>
           </div>
-          ${duration ? `<div class="kpi-card kpi-card-mini">
-            <span class="kpi-value">${duration}</span>
-            <span class="kpi-label">Durée</span>
-          </div>` : ''}
-        </div>
-      </div>
-    `;
-
-    for (const exId of exerciseOrder) {
-      const data = byExercise[exId];
-      const cat = Exercises.getCatalogExercise(exId);
-      const muscles = cat ? cat.muscles : [];
-
-      html += `<section class="card">
-        <div class="detail-ex-head">
-          ${muscles.length ? '<div class="detail-anatomy-mini"></div>' : ''}
-          <h3>${data.name}</h3>
+          ${editing ? `<p class="banner banner-info">${Icons.edit}<span>Mode modification : chaque changement est enregistré tout de suite.</span></p>` : ''}
+          ${ids.map(id => {
+            const list = sets.filter(s => s.exerciseId === id).sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0));
+            const name = list[0] ? list[0].exerciseName : id;
+            const best = list.reduce((b, s) => (s.weight || 0) * (1 + (s.reps || 0) / 30) > ((b && (b.weight || 0) * (1 + (b.reps || 0) / 30)) || 0) ? s : b, null);
+            const e1rm = best && best.weight ? Math.round(best.weight * (1 + best.reps / 30)) : null;
+            const sw = swapOf[id];
+            return `
+              <section class="card detail-ex">
+                <div class="detail-ex-top">
+                  <span class="detail-ex-fig">${Body.pair(Activation.forExercise({ id }), { label: false })}</span>
+                  <div>
+                    <h3>${escapeHtml(name)}</h3>
+                    ${sw ? `<p class="small accent">${Icons.swap} À la place de ${escapeHtml(sw.fromName)}</p>` : ''}
+                    ${best ? `<p class="small muted">Meilleure série ${fmt(best.weight)} kg × ${best.reps}${e1rm ? ` · 1RM estimé ${e1rm} kg` : ''}</p>` : ''}
+                  </div>
+                </div>
+                <div class="detail-sets">
+                  ${list.map((s, k) => `
+                    <div class="dset${editing ? ' editing' : ''}" data-set-id="${s.id}">
+                      <span class="set-num">${k + 1}</span>
+                      ${editing
+                        ? `<input type="number" class="edit-weight" value="${s.weight}" step="0.25" inputmode="decimal" aria-label="Charge en kg, série ${k + 1}">
+                           <span class="dset-x">×</span>
+                           <input type="number" class="edit-reps" value="${s.reps}" inputmode="numeric" aria-label="Répétitions, série ${k + 1}">
+                           <button type="button" class="icon-btn danger dset-del" aria-label="Supprimer la série ${k + 1}">${Icons.trash}</button>`
+                        : `<span class="dset-val"><b>${fmt(s.weight)}</b> kg</span><span class="dset-x">×</span><span class="dset-val"><b>${s.reps}</b> reps</span>`}
+                    </div>`).join('')}
+                </div>
+              </section>`;
+          }).join('')}
+          <section class="card">
+            <label class="field">Note de séance
+              <textarea id="detail-note" rows="3" placeholder="Sensations, douleurs, matériel…">${escapeHtml(workout.note || '')}</textarea>
+            </label>
+          </section>
+          <button type="button" class="btn btn-ghost btn-block danger" data-act="delete">${Icons.trash} Supprimer cette séance</button>
         </div>`;
-      for (const s of data.sets) {
-        html += `
-          <div class="detail-set-row" data-set-id="${s.id}">
-            <span class="set-num">Set ${s.setIndex + 1}</span>
-            <input type="number" class="edit-weight" value="${s.weight}" step="0.5" inputmode="decimal" aria-label="Charge">
-            <span class="detail-unit">kg</span>
-            <span class="detail-x">×</span>
-            <input type="number" class="edit-reps" value="${s.reps}" inputmode="numeric" aria-label="Reps">
-            <span class="detail-unit">reps</span>
-            <button class="btn btn-tiny edit-set-save" title="Sauvegarder">💾</button>
-            <button class="btn btn-tiny btn-ghost edit-set-delete" title="Supprimer">✕</button>
-          </div>
-        `;
-      }
-      html += '</section>';
+      requestAnimationFrame(() => overlay.classList.add('open'));
     }
 
-    html += `
-      <section class="card">
-        <label class="small muted">Note</label>
-        <textarea id="edit-workout-note" class="edit-note-field" rows="2">${workout.note || ''}</textarea>
-        <button class="btn btn-ghost btn-block" id="save-workout-note" style="margin-top:8px;">Sauvegarder la note</button>
-      </section>
-    `;
+    async function afterChange(exId) {
+      await recalcWorkoutVolume(workoutId);
+      await DB.rebuildExerciseHistory(exId);
+      showToast('Enregistré');
+    }
 
-    root.innerHTML = html;
-    modal.classList.add('open');
-
-    root.querySelectorAll('.detail-anatomy-mini').forEach((el, i) => {
-      const exId = exerciseOrder[i];
-      const cat = Exercises.getCatalogExercise(exId);
-      if (cat && cat.muscles) {
-        el.appendChild(Exercises.buildAnatomySvg(cat.muscles));
+    overlay.addEventListener('click', async e => {
+      const b = e.target.closest('[data-act]');
+      const del = e.target.closest('.dset-del');
+      if (b && b.dataset.act === 'close') { overlay.remove(); renderHistory(); return; }
+      if (b && b.dataset.act === 'edit') { editing = !editing; draw(); return; }
+      if (b && b.dataset.act === 'muscles') {
+        Body.openSheet(workout.sessionName || 'Séance', Activation.forExercises(order().map(id => ({ id }))), { eyebrow: 'Muscles travaillés' });
+        return;
+      }
+      if (b && b.dataset.act === 'delete') {
+        if (!await confirmDialog('Cette séance et toutes ses séries seront supprimées de l\'historique et des stats.', { title: 'Supprimer la séance ?' })) return;
+        await deleteWorkoutFull(workoutId);
+        overlay.remove();
+        renderHistory();
+        return;
+      }
+      if (del) {
+        const id = parseInt(del.closest('.dset').dataset.setId);
+        const set = sets.find(s => s.id === id);
+        if (!set || !await confirmDialog(`Série ${fmt(set.weight)} kg × ${set.reps} de « ${set.exerciseName} ».`, { title: 'Supprimer cette série ?' })) return;
+        await DB.del('sets', id);
+        await DB.logEvent('past_set_deleted', { workoutId, setId: id, exerciseId: set.exerciseId, weight: set.weight, reps: set.reps });
+        sets = sets.filter(s => s.id !== id);
+        await afterChange(set.exerciseId);
+        draw();
       }
     });
 
-    document.getElementById('save-workout-note').addEventListener('click', async () => {
-      workout.note = document.getElementById('edit-workout-note').value;
-      await DB.put('workouts', workout);
-      flashEl(document.getElementById('save-workout-note'), 'Sauvé !');
+    overlay.addEventListener('change', async e => {
+      const input = e.target;
+      if (input.id === 'detail-note') {
+        const fresh = await DB.get('workouts', workoutId);
+        if (!fresh) return;
+        const before = fresh.note || '';
+        fresh.note = cleanText(input.value);
+        workout.note = fresh.note;
+        await DB.put('workouts', fresh);
+        await DB.logEvent('past_note_edited', { workoutId, before, after: workout.note });
+        showToast('Note enregistrée');
+        return;
+      }
+      const row = input.closest('.dset');
+      if (!row) return;
+      const set = sets.find(s => s.id === parseInt(row.dataset.setId));
+      if (!set) return;
+      const before = { weight: set.weight, reps: set.reps };
+      if (input.classList.contains('edit-weight')) set.weight = parseFloat(String(input.value).replace(',', '.')) || 0;
+      if (input.classList.contains('edit-reps')) set.reps = parseInt(input.value, 10) || 0;
+      await DB.put('sets', set);
+      await DB.logEvent('past_set_edited', { workoutId, setId: set.id, exerciseId: set.exerciseId, before, after: { weight: set.weight, reps: set.reps } });
+      await afterChange(set.exerciseId);
     });
 
-    root.querySelectorAll('.edit-set-save').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const row = btn.closest('.detail-set-row');
-        const setId = parseInt(row.dataset.setId);
-        const set = await DB.get('sets', setId);
-        if (!set) return;
-        set.weight = parseFloat(row.querySelector('.edit-weight').value) || 0;
-        set.reps = parseInt(row.querySelector('.edit-reps').value) || 0;
-        await DB.put('sets', set);
-        await recalcWorkoutVolume(workoutId);
-        flashEl(btn, '✓');
-      });
-    });
-
-    root.querySelectorAll('.edit-set-delete').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (await confirmDialog('Ce set sera définitivement supprimé.', { title: 'Supprimer ce set ?' })) {
-          const row = btn.closest('.detail-set-row');
-          await DB.del('sets', parseInt(row.dataset.setId));
-          await recalcWorkoutVolume(workoutId);
-          row.remove();
-        }
-      });
-    });
+    draw();
   }
 
   async function recalcWorkoutVolume(workoutId) {
@@ -905,6 +768,9 @@ const App = (() => {
     const totalVol = allSets.reduce((a, s) => a + (s.weight * s.reps), 0);
     const totalSets = allSets.length;
 
+    const setCount = {};
+    allSets.forEach(st => { setCount[st.exerciseId] = (setCount[st.exerciseId] || 0) + 1; });
+    recordedExercises.sort((a, b) => (setCount[b.id] || 0) - (setCount[a.id] || 0));
     const exerciseButtons = recordedExercises.length
       ? recordedExercises.map(ex =>
           `<button type="button" class="exercise-toggle" data-exid="${ex.id}">${ex.name}</button>`
@@ -930,26 +796,22 @@ const App = (() => {
       </div>
 
       <section class="card">
-        <h3>📈 Progression par exercice</h3>
+        <h3>Progression par exercice</h3>
         <p class="muted small">Charge moyenne (kg) par semaine.</p>
-        <div class="exercise-selector">${exerciseButtons}</div>
-        <div class="chart-wrap" style="height:220px"><canvas id="chart-ex-prog"></canvas></div>
+        <div class="exercise-selector scroll-chips">${exerciseButtons}</div>
+        <div class="chart-wrap" style="height:220px" hidden><canvas id="chart-ex-prog"></canvas></div>
         <p id="ex-prog-empty" class="muted small">${recordedExercises.length ? 'Sélectionne au moins un exercice.' : 'Fais une séance pour voir tes stats.'}</p>
       </section>
 
       <section class="card">
-        <h3>📊 Activité hebdomadaire</h3>
+        <h3>Activité hebdomadaire</h3>
         <div class="chart-wrap" style="height:200px"><canvas id="chart-activity"></canvas></div>
       </section>
 
       <section class="card">
-        <h3>⚖️ Poids corporel</h3>
-        <div class="chart-wrap" style="height:180px"><canvas id="chart-bodyweight"></canvas></div>
-      </section>
-
-      <section class="card">
-        <h3>😴 Sommeil moyen hebdo</h3>
-        <div class="chart-wrap" style="height:160px"><canvas id="chart-sleep"></canvas></div>
+        <h3>Poids corporel</h3>
+        <p class="small muted" id="bw-summary"></p>
+        <div class="chart-wrap" style="height:200px"><canvas id="chart-bodyweight"></canvas></div>
       </section>
 
     `;
@@ -966,32 +828,38 @@ const App = (() => {
       });
     });
 
+    const top = recordedExercises[0];
+    const topBtn = top && root.querySelector(`.exercise-toggle[data-exid="${top.id}"]`);
+    if (topBtn) {
+      selectedExercises.add(top.id);
+      topBtn.classList.add('active');
+      await renderExerciseProgression([top.id], recordedExercises);
+    }
+
     await renderActivityChart();
     await renderChartBodyweight();
-    await renderChartSleep();
     setTimeout(() => {
       Object.values(charts).forEach(c => { try { c.resize(); } catch (e) {} });
     }, 100);
   }
 
-  const EXERCISE_COLORS = ['#ff6384', '#36a2eb', '#ffcd56', '#4bc0c0', '#9966ff', '#ff9f40', '#c9cbcf', '#30d158', '#ff453a', '#bf5af2', '#64d2ff', '#ffd60a'];
+  const EXERCISE_COLORS = ['#FF5A36', '#36a2eb', '#ffcd56', '#4bc0c0', '#9966ff', '#ff9f40', '#c9cbcf', '#30d158', '#ff453a', '#bf5af2', '#64d2ff', '#ffd60a'];
 
   async function renderExerciseProgression(selectedIds, recordedExercises) {
     const emptyEl = document.getElementById('ex-prog-empty');
-    if (!selectedIds.length) {
+    const wrap = document.getElementById('chart-ex-prog').parentElement;
+    const showEmpty = msg => {
       if (charts.exProg) { charts.exProg.destroy(); delete charts.exProg; }
-      emptyEl.textContent = 'Sélectionne au moins un exercice.';
+      emptyEl.textContent = msg;
       emptyEl.style.display = '';
-      return;
-    }
-    emptyEl.style.display = 'none';
+      wrap.hidden = true;
+    };
+    if (!selectedIds.length) return showEmpty('Sélectionne au moins un exercice.');
 
     const { weeks, datasets } = await Stats.getExerciseProgressionData(selectedIds);
-    if (!weeks.length) {
-      emptyEl.textContent = 'Pas encore de données pour ces exercices.';
-      emptyEl.style.display = '';
-      return;
-    }
+    if (!weeks.length) return showEmpty('Pas encore de données pour ces exercices.');
+    emptyEl.style.display = 'none';
+    wrap.hidden = false;
 
     const nameMap = Object.fromEntries(recordedExercises.map(e => [e.id, e.name]));
     const chartDatasets = Object.entries(datasets).map(([exId, vals], i) => ({
@@ -1064,43 +932,34 @@ const App = (() => {
     const raw = await Stats.getMeasurementSeries('weight');
     if (!raw.length) { noDataMessage('chart-bodyweight'); return; }
     const ma = Stats.movingAverage(raw, 7);
+    // Axe Y resserré autour des valeurs réelles (sinon, depuis 0, une perte
+    // de 8 kg sur 90 ressemble à une ligne plate)
+    const ys = raw.map(p => p.y);
+    const min = Math.min(...ys), max = Math.max(...ys);
+    const pad = Math.max(1, (max - min) * 0.15);
+    const opts = chartOptions({ beginAtZero: false });
+    opts.scales.y.suggestedMin = Math.floor(min - pad);
+    opts.scales.y.suggestedMax = Math.ceil(max + pad);
+    opts.scales.y.ticks.callback = v => v + ' kg';
+    opts.scales.x.ticks.maxRotation = 0;
+    opts.scales.x.ticks.autoSkip = true;
+    opts.scales.x.ticks.maxTicksLimit = 5;
+    const first = raw[0], last = raw[raw.length - 1];
+    const diff = Math.round((last.y - first.y) * 10) / 10;
+    const summary = document.getElementById('bw-summary');
+    if (summary && raw.length > 1) {
+      const d = new Date(first.x).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+      summary.innerHTML = `<strong>${String(last.y).replace('.', ',')} kg</strong> · ${diff > 0 ? '+' : ''}${String(diff).replace('.', ',')} kg depuis le ${d}`;
+    }
     charts.bw = new Chart(document.getElementById('chart-bodyweight'), {
       type: 'line',
       data: {
         datasets: [
           { label: 'Poids brut', data: raw, borderWidth: 1, pointRadius: 2, borderDash: [3, 3], borderColor: '#9a9aa3' },
-          { label: 'MA 7j', data: ma, borderWidth: 2.5, tension: 0.3, borderColor: '#4a8eff', pointRadius: 3 },
+          { label: 'Moyenne 7 mesures', data: ma, borderWidth: 2.5, tension: 0.3, borderColor: '#4a8eff', pointRadius: 3 },
         ],
       },
-      options: chartOptions({ xType: 'time' }),
-    });
-  }
-
-  async function renderChartSleep() {
-    const items = await DB.getAll('measurements');
-    if (!items.length) { noDataMessage('chart-sleep'); return; }
-    const byWeek = {};
-    for (const m of items) {
-      if (m.sleep == null || m.sleep === '') continue;
-      const monday = (() => {
-        const d = new Date(m.date);
-        const day = d.getDay() || 7;
-        if (day !== 1) d.setDate(d.getDate() - (day - 1));
-        return d.toISOString().slice(0, 10);
-      })();
-      if (!byWeek[monday]) byWeek[monday] = [];
-      byWeek[monday].push(parseFloat(m.sleep));
-    }
-    const weeks = Object.keys(byWeek).sort();
-    if (!weeks.length) { noDataMessage('chart-sleep'); return; }
-    const avgs = weeks.map(w => {
-      const a = byWeek[w];
-      return Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10;
-    });
-    charts.sleep = new Chart(document.getElementById('chart-sleep'), {
-      type: 'bar',
-      data: { labels: weeks, datasets: [{ label: 'h/nuit', data: avgs, backgroundColor: '#4bc0c0cc', borderRadius: 6 }] },
-      options: chartOptions({}),
+      options: opts,
     });
   }
 
@@ -1112,9 +971,10 @@ const App = (() => {
   function noDataMessage(canvasId) {
     const canvas = document.getElementById(canvasId);
     if (canvas) canvas.replaceWith(Object.assign(document.createElement('div'),
-      { innerHTML: '<div class="empty-state"><p class="empty-state-icon">📊</p><p>Pas encore de données.</p></div>', className: '' }).firstChild);
+      { innerHTML: '<div class="empty-state"><p>Pas encore de données.</p></div>', className: '' }).firstChild);
   }
 
+  const CHART_FONT = "Inter, -apple-system, 'Segoe UI', sans-serif";
   function chartOptions({ xType, stacked, beginAtZero = true } = {}) {
     return {
       responsive: true,
@@ -1123,20 +983,27 @@ const App = (() => {
       plugins: {
         legend: {
           position: 'bottom',
-          labels: { color: getCSSVar('--text'), padding: 14, usePointStyle: true, font: { family: 'Outfit', size: 12 } }
+          labels: { color: getCSSVar('--text'), padding: 14, usePointStyle: true, font: { family: CHART_FONT, size: 12 } }
         }
       },
       scales: {
         x: {
           type: 'category',
           stacked: !!stacked,
-          ticks: { color: getCSSVar('--text-muted'), maxRotation: 45, font: { size: 11, family: 'Outfit' } },
+          ticks: {
+            color: getCSSVar('--text-muted'), maxRotation: 0, autoSkip: true, maxTicksLimit: 6, font: { size: 11, family: CHART_FONT },
+            // Semaines « 2026-05-18 » → « 18 mai »
+            callback(v) {
+              const l = this.getLabelForValue(v);
+              return /^\d{4}-\d{2}-\d{2}$/.test(l) ? new Date(l + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : l;
+            },
+          },
           grid: { color: getCSSVar('--border') + '33' },
         },
         y: {
           stacked: !!stacked,
           beginAtZero,
-          ticks: { color: getCSSVar('--text-muted'), font: { family: 'Outfit' } },
+          ticks: { color: getCSSVar('--text-muted'), font: { family: CHART_FONT }, precision: stacked ? 0 : undefined },
           grid: { color: getCSSVar('--border') + '33' },
         },
       },
@@ -1152,8 +1019,10 @@ const App = (() => {
     const root = document.getElementById('screen-measurements');
     const items = (await DB.getAll('measurements')).sort((a, b) => a.date.localeCompare(b.date));
     const latest = items.length ? items[items.length - 1] : null;
-    const latestWeight = latest && latest.weight ? latest.weight + ' kg' : '—';
-    const latestSleep = latest && latest.sleep ? latest.sleep + 'h' : '—';
+    const lastWith = k => [...items].reverse().find(m => m[k] != null && m[k] !== '');
+    const lw = lastWith('weight'), ls = lastWith('sleep');
+    const latestWeight = lw ? `${String(Math.round(parseFloat(lw.weight) * 10) / 10).replace('.', ',')}<small> kg</small>` : '—';
+    const latestSleep = ls ? `${String(Math.round(parseFloat(ls.sleep) * 10) / 10).replace('.', ',')}<small> h</small>` : '—';
 
     root.innerHTML = `<h1 class="screen-title">Mensurations</h1>
       <div class="kpi-row">
@@ -1171,7 +1040,7 @@ const App = (() => {
         </div>
       </div>
       <section class="card">
-        <h3>📝 Nouvelle saisie</h3>
+        <h3>Nouvelle saisie</h3>
         <form id="measure-form" class="measure-form">
           <label>Date <input type="date" name="date" required></label>
           <label>Poids (kg) <input type="number" step="0.1" name="weight" inputmode="decimal"></label>
@@ -1189,18 +1058,18 @@ const App = (() => {
         </form>
       </section>
       <section class="card">
-        <h3>📈 Courbes</h3>
+        <h3>Courbes</h3>
         <p class="muted small">Sélectionne une ou plusieurs mesures pour voir leur évolution.</p>
         <div class="exercise-selector" id="measure-toggles"></div>
-        <div class="chart-wrap" style="height:220px"><canvas id="chart-measures"></canvas></div>
+        <div class="chart-wrap" style="height:220px" hidden><canvas id="chart-measures"></canvas></div>
         <p id="measure-chart-empty" class="muted small">Sélectionne au moins une mesure.</p>
       </section>
       <section class="card">
-        <h3>📐 Évolution</h3>
+        <h3>Évolution</h3>
         <div id="measure-delta"></div>
       </section>
       <section class="card">
-        <h3>📋 Historique</h3>
+        <h3>Historique</h3>
         <div id="measure-history"></div>
       </section>
     `;
@@ -1222,10 +1091,14 @@ const App = (() => {
     await renderMeasurementHistory();
   }
 
+  // « 2026-11-16… » → « 16 nov. 2026 » ; 83.3 → « 83,3 »
+  const fmtDay = iso => new Date(String(iso).slice(0, 10) + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtNum = v => String(Math.round(parseFloat(v) * 10) / 10).replace('.', ',');
+
   async function renderMeasurementDelta() {
     const root = document.getElementById('measure-delta');
     const items = (await DB.getAll('measurements')).sort((a, b) => a.date.localeCompare(b.date));
-    if (items.length < 2) { root.innerHTML = '<div class="empty-state"><p class="empty-state-icon">📐</p><p>Au moins 2 saisies nécessaires.</p></div>'; return; }
+    if (items.length < 2) { root.innerHTML = '<div class="empty-state"><p>Au moins 2 saisies nécessaires.</p></div>'; return; }
     const first = items[0], last = items[items.length - 1];
     const fields = [
       ['weight', 'Poids', 'kg'], ['armL', 'Bras G', 'cm'], ['armR', 'Bras D', 'cm'],
@@ -1233,13 +1106,13 @@ const App = (() => {
       ['thighL', 'Cuisse G', 'cm'], ['thighR', 'Cuisse D', 'cm'],
       ['calfL', 'Mollet G', 'cm'], ['calfR', 'Mollet D', 'cm'],
     ];
-    let html = `<p class="small muted" style="margin-bottom:10px;">Du ${first.date.slice(0,10)} au ${last.date.slice(0,10)}</p><table class="delta-table"><tbody>`;
+    let html = `<p class="small muted" style="margin-bottom:10px;">Du ${fmtDay(first.date)} au ${fmtDay(last.date)}</p><table class="delta-table"><tbody>`;
     for (const [k, label, u] of fields) {
-      if (first[k] == null || last[k] == null) continue;
+      if (first[k] == null || last[k] == null || first[k] === '' || last[k] === '') continue;
       const d = parseFloat(last[k]) - parseFloat(first[k]);
       const sign = d > 0 ? '+' : '';
       const cls = d > 0 ? 'up' : (d < 0 ? 'down' : '');
-      html += `<tr><td>${label}</td><td class="muted">${first[k]} → ${last[k]} ${u}</td><td class="delta ${cls}">${sign}${d.toFixed(1)}</td></tr>`;
+      html += `<tr><td>${label}</td><td class="muted">${fmtNum(first[k])} → ${fmtNum(last[k])} ${u}</td><td class="delta ${cls}">${sign}${fmtNum(d)}</td></tr>`;
     }
     html += '</tbody></table>';
     root.innerHTML = html;
@@ -1248,14 +1121,21 @@ const App = (() => {
   async function renderMeasurementHistory() {
     const root = document.getElementById('measure-history');
     const items = (await DB.getAll('measurements')).sort((a, b) => b.date.localeCompare(a.date));
-    if (!items.length) { root.innerHTML = '<div class="empty-state"><p class="empty-state-icon">📋</p><p>Aucune saisie.</p></div>'; return; }
-    root.innerHTML = `<ul class="history-list">${items.map(m => `
-      <li>
-        <span><strong>${m.date.slice(0,10)}</strong> ·
-        ${m.weight ? m.weight + ' kg' : ''}
-        ${m.sleep ? ' · ' + m.sleep + 'h' : ''}</span>
-        <button class="btn btn-tiny" data-del="${m.id}">✕</button>
-      </li>`).join('')}</ul>`;
+    if (!items.length) { root.innerHTML = '<div class="empty-state"><p>Aucune saisie.</p></div>'; return; }
+    const LIMIT = 8;
+    const row = (m, i) => {
+      const parts = [m.weight ? fmtNum(m.weight) + ' kg' : '', m.sleep ? fmtNum(m.sleep) + ' h de sommeil' : '',
+        m.note ? '« ' + escapeHtml(m.note) + ' »' : ''].filter(Boolean);
+      return `
+      <li${i >= LIMIT ? ' class="is-extra" hidden' : ''}>
+        <span class="mh-main"><strong>${fmtDay(m.date)}</strong><span class="small muted">${parts.join(' · ') || 'Mensurations'}</span></span>
+        <button class="icon-btn danger" data-del="${m.id}" aria-label="Supprimer la saisie du ${fmtDay(m.date)}">${Icons.trash}</button>
+      </li>`;
+    };
+    root.innerHTML = `<ul class="history-list measure-history">${items.map(row).join('')}</ul>`
+      + (items.length > LIMIT ? `<button type="button" class="btn btn-ghost btn-block" id="mh-more">Voir les ${items.length - LIMIT} plus anciennes</button>` : '');
+    const more = document.getElementById('mh-more');
+    if (more) more.addEventListener('click', () => { root.querySelectorAll('.is-extra').forEach(li => li.hidden = false); more.remove(); });
     root.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
       if (await confirmDialog('Cette mesure sera définitivement supprimée.', { title: 'Supprimer cette saisie ?' })) {
         await DB.del('measurements', parseInt(b.dataset.del, 10));
@@ -1295,7 +1175,9 @@ const App = (() => {
       `<button type="button" class="exercise-toggle" data-field="${f.key}">${f.label}</button>`
     ).join('');
 
-    const selectedFields = new Set();
+    const selectedFields = new Set([availableFields[0].key]);
+    togglesEl.querySelector('.exercise-toggle').classList.add('active');
+    renderMeasureChart(items, [...selectedFields], availableFields);
     togglesEl.querySelectorAll('.exercise-toggle').forEach(btn => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.field;
@@ -1308,13 +1190,16 @@ const App = (() => {
 
   function renderMeasureChart(items, selectedKeys, availableFields) {
     const emptyEl = document.getElementById('measure-chart-empty');
+    const wrap = document.getElementById('chart-measures').parentElement;
     if (!selectedKeys.length) {
       if (charts.measures) { charts.measures.destroy(); delete charts.measures; }
       emptyEl.textContent = 'Sélectionne au moins une mesure.';
       emptyEl.style.display = '';
+      wrap.hidden = true;
       return;
     }
     emptyEl.style.display = 'none';
+    wrap.hidden = false;
 
     const sorted = [...items].sort((a, b) => a.date.localeCompare(b.date));
     const dates = [...new Set(sorted.map(m => m.date.slice(0, 10)))];
@@ -1358,33 +1243,33 @@ const App = (() => {
 
     root.innerHTML = `<h1 class="screen-title">Réglages</h1>
       <section class="card">
-        <h3>🎨 Apparence</h3>
+        <h3>Apparence</h3>
         <label class="toggle-row"><span>Mode sombre</span>
           <input type="checkbox" id="set-theme" ${theme === 'dark' ? 'checked' : ''}></label>
         <label class="toggle-row"><span>Unités : kg / cm</span>
           <input type="checkbox" id="set-units" ${units === 'metric' ? 'checked' : ''}></label>
       </section>
       <section class="card">
-        <h3>🔔 Notifications</h3>
+        <h3>Notifications</h3>
         <label class="toggle-row"><span>Sons du timer</span>
           <input type="checkbox" id="set-sound" ${sound ? 'checked' : ''}></label>
         <label class="toggle-row"><span>Vibration</span>
           <input type="checkbox" id="set-vib" ${vibration ? 'checked' : ''}></label>
       </section>
       <section class="card">
-        <h3>💾 Données</h3>
+        <h3>Données</h3>
         <p class="muted small">Tes données ne sont que sur ce téléphone. Sauvegarde régulièrement et envoie le fichier ailleurs (mail, Drive, à ton frère…).</p>
         <p class="small" id="backup-status"><strong>${backupLabel(lastBackupAt)}</strong></p>
-        <button class="btn btn-primary btn-block" id="export">📤 Sauvegarder mes données</button>
+        <button class="btn btn-primary btn-block" id="export">${Icons.share} Sauvegarder mes données</button>
         <label class="btn btn-ghost btn-block" style="margin-top:8px;">
-          📥 Restaurer une sauvegarde
+          ${Icons.download} Restaurer une sauvegarde
           <input id="import" type="file" accept="application/json,.json" hidden>
         </label>
-        ${hasPreImport ? `<button class="btn btn-ghost btn-block" id="undo-import" style="margin-top:8px;">↩️ Annuler le dernier import</button>` : ''}
-        <button class="btn btn-danger btn-block" id="reset" style="margin-top:8px;">⚠️ Reset complet</button>
+        ${hasPreImport ? `<button class="btn btn-ghost btn-block" id="undo-import" style="margin-top:8px;">${Icons.left} Annuler le dernier import</button>` : ''}
+        <button class="btn btn-danger btn-block" id="reset" style="margin-top:8px;">${Icons.alert} Reset complet</button>
       </section>
       <section class="card center">
-        <p class="muted small">Tracker Muscu · 100% offline · v3.3</p>
+        <p class="muted small">Tracker Muscu · 100% offline · v${APP_VERSION}</p>
       </section>
     `;
 
@@ -1420,21 +1305,20 @@ const App = (() => {
 
   // Crée le fichier de sauvegarde et ouvre le menu de partage (mail, Drive,
   // WhatsApp, frère…). Repli : téléchargement classique. Renvoie true si fait.
-  async function shareBackup() {
-    const data = await DB.exportAll();
-    const json = JSON.stringify(data, null, 2);
-    const name = `tracker-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+  // Ouvre le menu de partage avec un fichier JSON (repli : téléchargement).
+  // Renvoie true si partagé, false si annulé ou impossible.
+  async function shareJsonFile(json, name, title) {
     try {
       const file = new File([json], name, { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
-          await navigator.share({ files: [file], title: 'Sauvegarde Tracker' });
+          await navigator.share({ files: [file], title });
         } catch (err) {
           // Safari peut refuser si la préparation du fichier a pris trop de temps
           // après le clic : on redemande un clic, le fichier étant déjà prêt.
           if (!err || err.name !== 'NotAllowedError') throw err;
-          if (!await confirmDialog('Le fichier de sauvegarde est prêt.', { title: '💾 Sauvegarde', confirmLabel: 'Partager', danger: false })) return false;
-          await navigator.share({ files: [file], title: 'Sauvegarde Tracker' });
+          if (!await confirmDialog('Le fichier est prêt.', { title, confirmLabel: 'Partager', danger: false })) return false;
+          await navigator.share({ files: [file], title });
         }
       } else {
         const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
@@ -1443,14 +1327,116 @@ const App = (() => {
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
+      return true;
     } catch (err) {
       if (err && err.name === 'AbortError') return false; // partage annulé
-      alert('Sauvegarde impossible : ' + err.message);
+      alert('Partage impossible : ' + err.message);
       return false;
     }
+  }
+
+  async function shareBackup() {
+    const data = await DB.exportAll();
+    // Contexte pour l'analyse : version de l'app et programme tel qu'affiché
+    data.appVersion = APP_VERSION;
+    data.program = await Program.getAllSessions();
+    const json = JSON.stringify(data, null, 2);
+    const name = `tracker-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+    if (!await shareJsonFile(json, name, 'Sauvegarde Tracker')) return false;
     await DB.setSetting('lastBackupAt', new Date().toISOString());
-    showToast('Sauvegarde créée ✔');
+    showToast('Sauvegarde créée');
     return true;
+  }
+
+  // ======== PARTAGE DE SÉANCES ========
+  // Nettoie un texte venant d'un fichier partagé (retire < > " pour empêcher
+  // toute injection HTML, garde les apostrophes courantes en français)
+  // Affichage : échappe le HTML
+  const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Stockage (imports, saisies) : neutralise les caractères HTML sans perdre le sens
+  const cleanText = s => String(s ?? '').replace(/</g, '‹').replace(/>/g, '›').replace(/"/g, '”');
+  const SAFE_ID = /^[A-Za-z0-9_\-]{1,80}$/;
+  // Nettoie récursivement toutes les chaînes d'un objet importé
+  const deepClean = v => Array.isArray(v) ? v.map(deepClean)
+    : (v && typeof v === 'object') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepClean(x)]))
+    : typeof v === 'string' ? cleanText(v) : v;
+  const slug = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+
+  // Exporte UNE séance (avec les réglages perso appliqués et les exercices
+  // perso qu'elle utilise) dans un fichier à envoyer à quelqu'un.
+  async function shareSession(sid) {
+    const all = await Program.getAllSessions();
+    const session = all[sid];
+    if (!session) return;
+    const overrides = Object.fromEntries((await DB.getAll('program_overrides')).map(o => [o.exerciseId, o]));
+    const exercises = session.exercises.map(ex => {
+      const ov = overrides[ex.id] || {};
+      return { ...ex, rest: ov.rest ?? ex.rest, name: ov.name ?? ex.name };
+    });
+    const customs = await DB.getAll('custom_exercises');
+    const usedIds = new Set(exercises.map(e => e.id));
+    const payload = {
+      type: 'tracker-session',
+      formatVersion: 1,
+      sharedAt: new Date().toISOString(),
+      session: { name: session.name, focus: session.focus || '', restBetweenExercises: session.restBetweenExercises, exercises },
+      customExercises: customs.filter(c => usedIds.has(c.id)),
+    };
+    await shareJsonFile(JSON.stringify(payload, null, 2), `seance-${slug(session.name) || 'tracker'}.json`, `Séance : ${session.name}`);
+  }
+
+  // Importe une séance partagée : AJOUTE une nouvelle séance perso, ne
+  // remplace ni ne supprime jamais rien de l'existant.
+  async function importSession(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+      if (!payload || payload.type !== 'tracker-session' || !payload.session || !Array.isArray(payload.session.exercises)) {
+        throw new Error(payload && payload.workouts ? "C'est une sauvegarde complète : utilise Réglages → Restaurer." : "Ce fichier n'est pas une séance partagée.");
+      }
+      for (const ex of payload.session.exercises) {
+        if (!ex || !SAFE_ID.test(String(ex.id)) || !ex.name || !(ex.sets > 0)) throw new Error('Exercice invalide dans la séance.');
+      }
+      payload = deepClean(payload);
+    } catch (err) {
+      alert('Import refusé, rien n\'a été modifié.\n' + err.message);
+      return;
+    }
+    const src = payload.session;
+    const all = await Program.getAllSessions();
+    const names = new Set(Object.values(all).map(s => s.name));
+    let name = String(src.name || 'Séance importée').slice(0, 60);
+    if (names.has(name)) name += ' (importée)';
+    if (!await confirmDialog(`« ${name} » : ${src.exercises.length} exercices. Elle sera ajoutée à tes séances.`,
+        { title: 'Importer cette séance ?', confirmLabel: 'Ajouter', danger: false })) return;
+
+    // Exercices perso : ajoutés seulement s'ils n'existent pas déjà chez toi
+    const existingCustom = new Set((await DB.getAll('custom_exercises')).map(c => c.id));
+    for (const c of (payload.customExercises || [])) {
+      if (!c || !SAFE_ID.test(String(c.id)) || existingCustom.has(c.id) || Exercises.getCatalogExercise(c.id)) continue;
+      const clean = { ...c, muscles: (c.muscles || []).filter(m => SAFE_ID.test(String(m))) };
+      await DB.put('custom_exercises', clean);
+      Activation.registerCustom([clean]);
+    }
+    const num = v => (Number.isFinite(+v) ? +v : undefined);
+    await Program.saveCustomSession({
+      id: Program.generateId(),
+      name,
+      focus: src.focus || '',
+      restBetweenExercises: num(src.restBetweenExercises) || 150,
+      importedAt: new Date().toISOString(),
+      exercises: src.exercises.map(ex => ({
+        ...ex,
+        muscles: Array.isArray(ex.muscles) ? ex.muscles.filter(m => SAFE_ID.test(String(m))) : ex.muscles,
+        alternatives: Array.isArray(ex.alternatives) ? ex.alternatives.filter(a => SAFE_ID.test(String(a && a.id || a))) : ex.alternatives,
+        sets: num(ex.sets), repsMin: num(ex.repsMin), repsMax: num(ex.repsMax), rest: num(ex.rest),
+      })),
+    });
+    showToast('Séance ajoutée');
+    renderSessions();
   }
 
   function backupAgeDays(lastBackupAt) {
@@ -1472,7 +1458,7 @@ const App = (() => {
     if (!file) return;
     let data;
     try {
-      data = JSON.parse(await file.text());
+      data = deepClean(JSON.parse(await file.text()));
       DB.validateBackup(data); // vérifie AVANT de toucher quoi que ce soit
     } catch (err) {
       alert('Import refusé, rien n\'a été modifié.\n' + err.message);
