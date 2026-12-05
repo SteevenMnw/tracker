@@ -2,7 +2,7 @@
 // service-worker.js — Cache complet pour fonctionnement 100% offline
 // ============================================================================
 
-const CACHE_VERSION = 'tracker-v30';
+const CACHE_VERSION = 'tracker-v31';
 
 const ASSETS = [
   './',

@@ -57,6 +57,7 @@ const Editor = (() => {
           </div>
         </div>`;
       document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add('open'));
       const listEl = overlay.querySelector('.picker-list');
       const searchEl = overlay.querySelector('.picker-search');
       const done = val => { overlay.remove(); resolve(val); };
@@ -122,6 +123,7 @@ const Editor = (() => {
           </form>
         </div>`;
       document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.classList.add('open'));
       const done = v => { overlay.remove(); resolve(v); };
       overlay.querySelector('.picker-close').addEventListener('click', () => done(null));
       overlay.querySelector('form').addEventListener('submit', async e => {
@@ -221,6 +223,7 @@ const Editor = (() => {
     const overlay = document.createElement('div');
     overlay.className = 'sheet-overlay editor-overlay';
     document.body.appendChild(overlay);
+    requestAnimationFrame(() => overlay.classList.add('open'));
     const close = () => { overlay.remove(); onDone && onDone(); };
 
     function exRow(ex, i) {
