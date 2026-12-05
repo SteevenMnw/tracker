@@ -53,6 +53,36 @@ function choiceDialog({ title, message, choices }) {
   });
 }
 
+// Fenêtre ouverte (liste, formulaire, séance…) : la page derrière ne défile
+// plus. Sur iPhone, overflow:hidden ne suffit pas : on fige le body.
+(function lockBackgroundScroll() {
+  const OPEN = '.picker-overlay, .sheet-overlay, .modal-overlay.open, .modal.open';
+  let locked = false, savedY = 0, queued = false;
+  const apply = () => {
+    queued = false;
+    const want = !!document.querySelector(OPEN);
+    if (want === locked) return;
+    locked = want;
+    const b = document.body;
+    if (want) {
+      savedY = window.scrollY;
+      b.style.position = 'fixed';
+      b.style.top = `-${savedY}px`;
+      b.style.left = '0';
+      b.style.right = '0';
+      document.documentElement.classList.add('scroll-locked');
+    } else {
+      b.style.position = b.style.top = b.style.left = b.style.right = '';
+      document.documentElement.classList.remove('scroll-locked');
+      window.scrollTo({ top: savedY, behavior: 'instant' });
+    }
+  };
+  const start = () => new MutationObserver(() => {
+    if (!queued) { queued = true; requestAnimationFrame(apply); }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();
+
 // Toast avec bouton « Annuler » (6 s)
 function showUndoToast(message, onUndo, duration = 6000) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
@@ -105,7 +135,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.5';
+const APP_VERSION = '4.5.1';
 
 const App = (() => {
   let charts = {};

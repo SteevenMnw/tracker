@@ -279,7 +279,21 @@ const Editor = (() => {
         </div>`;
     }
 
-    function render() {
+    // move = { from, to } : garde l'exercice déplacé au même endroit de l'écran
+    function render(move = null) {
+      const oldSheet = overlay.querySelector('.sheet');
+      const oldTop = oldSheet ? oldSheet.scrollTop : 0;
+      const oldRow = move && overlay.querySelector(`.ed-ex[data-i="${move.from}"]`);
+      const oldY = oldRow ? oldRow.getBoundingClientRect().top : null;
+      draw();
+      const sheet = overlay.querySelector('.sheet');
+      if (!sheet || !oldSheet) return;
+      sheet.scrollTop = oldTop;
+      const newRow = move && overlay.querySelector(`.ed-ex[data-i="${move.to}"]`);
+      if (newRow && oldY != null) sheet.scrollTop += newRow.getBoundingClientRect().top - oldY;
+    }
+
+    function draw() {
       overlay.innerHTML = `
         <div class="sheet editor-sheet" role="dialog" aria-modal="true" aria-label="${original ? 'Modifier la séance' : 'Nouvelle séance'}">
           <div class="sheet-bar">
@@ -340,8 +354,8 @@ const Editor = (() => {
         if (ex) { cmap[ex.id] = ex; state.exercises.push(toSessionExercise(ex)); render(); }
         return;
       }
-      if (act === 'up' && i > 0) { [state.exercises[i - 1], state.exercises[i]] = [state.exercises[i], state.exercises[i - 1]]; render(); return; }
-      if (act === 'down' && i < state.exercises.length - 1) { [state.exercises[i + 1], state.exercises[i]] = [state.exercises[i], state.exercises[i + 1]]; render(); return; }
+      if (act === 'up' && i > 0) { [state.exercises[i - 1], state.exercises[i]] = [state.exercises[i], state.exercises[i - 1]]; render({ from: i, to: i - 1 }); return; }
+      if (act === 'down' && i < state.exercises.length - 1) { [state.exercises[i + 1], state.exercises[i]] = [state.exercises[i], state.exercises[i + 1]]; render({ from: i, to: i + 1 }); return; }
       if (act === 'del') { state.exercises.splice(i, 1); render(); return; }
       if (act === 'swap') {
         const cur = state.exercises[i];
