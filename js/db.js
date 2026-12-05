@@ -138,6 +138,14 @@ async function rebuildExerciseHistory(exerciseId, allSets = null) {
   return record;
 }
 
+// Volume d'une série (kg × reps) + ses dégressifs éventuels
+function setVolume(s) {
+  if (!s) return 0;
+  let v = (s.weight || 0) * (s.reps || 0);
+  if (Array.isArray(s.drops)) for (const d of s.drops) v += (d.weight || 0) * (d.reps || 0);
+  return v;
+}
+
 // Clé obligatoire des stores sans autoIncrement (sert à valider un fichier d'import)
 const REQUIRED_KEYS = {
   settings: 'key',

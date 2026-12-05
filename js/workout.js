@@ -10,22 +10,26 @@ const Workout = (() => {
   let audioCtx = null;
 
   // ---- Timer ----
+  let warned10 = false;
   function startTimer(seconds) {
     cancelTimer();
+    ensureAudio(); // appelé depuis un appui : déverrouille le son sur iPhone
     timerEndsAt = Date.now() + seconds * 1000;
+    warned10 = seconds <= 10;
     document.getElementById('timer-modal').classList.add('open');
     updateTimerDisplay();
     timerInterval = setInterval(() => {
       updateTimerDisplay();
-      if (Math.max(0, Math.round((timerEndsAt - Date.now()) / 1000)) <= 0) {
-        finishTimer();
-      }
+      const rem = Math.max(0, Math.round((timerEndsAt - Date.now()) / 1000));
+      if (rem <= 0) finishTimer();
+      else if (!warned10 && rem <= 10) { warned10 = true; warnSoon(); }
     }, 250);
   }
 
   function adjustTimer(deltaSec) {
     timerEndsAt += deltaSec * 1000;
     if (timerEndsAt < Date.now()) timerEndsAt = Date.now();
+    if ((timerEndsAt - Date.now()) / 1000 > 10.5) warned10 = false;
     updateTimerDisplay();
   }
 
@@ -47,11 +51,28 @@ const Workout = (() => {
     document.getElementById('timer-modal').classList.add('open');
   }
 
+  async function soundPrefs() {
+    return {
+      on: await DB.getSetting('soundEnabled', true),
+      volume: Number(await DB.getSetting('soundVolume', 60)),
+      warn: await DB.getSetting('soundWarn10', true),
+      vibrate: await DB.getSetting('vibrationEnabled', true),
+    };
+  }
+
+  // 10 s avant la fin : un petit bip discret
+  async function warnSoon() {
+    const p = await soundPrefs();
+    if (!p.warn) return;
+    if (p.on) playTick(p.volume);
+    if (p.vibrate && navigator.vibrate) { try { navigator.vibrate(60); } catch (e) {} }
+  }
+
   async function finishTimer() {
     cancelTimer();
-    const enabled = await DB.getSetting('soundEnabled', true);
-    if (enabled) playBeep();
-    if (navigator.vibrate) {
+    const p = await soundPrefs();
+    if (p.on) playBeep(p.volume);
+    if (p.vibrate && navigator.vibrate) {
       try { navigator.vibrate([200, 100, 200, 100, 400]); } catch (e) {}
     }
     flashBody();
@@ -67,26 +88,44 @@ const Workout = (() => {
     if (mini) mini.textContent = txt;
   }
 
-  function playBeep() {
+  function ensureAudio() {
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const ctx = audioCtx;
-      const beep = (freq, start, duration) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.frequency.value = freq;
-        osc.type = 'sine';
-        gain.gain.setValueAtTime(0, ctx.currentTime + start);
-        gain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + start + 0.02);
-        gain.gain.linearRampToValueAtTime(0, ctx.currentTime + start + duration);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(ctx.currentTime + start);
-        osc.stop(ctx.currentTime + start + duration);
-      };
-      beep(880, 0, 0.18);
-      beep(880, 0.22, 0.18);
-      beep(1320, 0.44, 0.35);
+      if (audioCtx.state === 'suspended') audioCtx.resume();
     } catch (e) { console.warn('Audio non disponible', e); }
+    return audioCtx;
+  }
+
+  // Volume 0-100 → gain (courbe proche de l'oreille ; 100 = plein volume)
+  const gainOf = v => Math.pow(Math.max(0, Math.min(100, Number(v) || 0)) / 100, 1.6);
+
+  function tone(freq, start, duration, peak) {
+    const ctx = ensureAudio();
+    if (!ctx || !(peak > 0)) return;
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = freq;
+      osc.type = 'sine';
+      const t0 = ctx.currentTime + start;
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.02);
+      gain.gain.linearRampToValueAtTime(0, t0 + duration);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.02);
+    } catch (e) { console.warn('Audio non disponible', e); }
+  }
+
+  function playBeep(volume = 60) {
+    const g = gainOf(volume);
+    tone(880, 0, 0.18, g);
+    tone(880, 0.22, 0.18, g);
+    tone(1320, 0.44, 0.35, g);
+  }
+
+  function playTick(volume = 60) {
+    tone(660, 0, 0.12, gainOf(volume) * 0.45);
   }
 
   function flashBody() {
@@ -125,6 +164,7 @@ const Workout = (() => {
     w.plannedExercises = current.plannedExercises;
     w.swaps = current.swaps;
     w.activeIndex = current.activeIndex;
+    w.warmups = current.warmups || [];
     await DB.put('workouts', w);
   }
 
@@ -151,6 +191,7 @@ const Workout = (() => {
       restBetweenExercises: session.restBetweenExercises || 150,
       startedAt: new Date().toISOString(),
       completedSets: [],
+      warmups: [],
     };
 
     current.workoutId = await DB.add('workouts', {
@@ -167,7 +208,7 @@ const Workout = (() => {
     openModal('workout-modal');
   }
 
-  async function logSet(exercise, setIndex, weight, reps) {
+  async function logSet(exercise, setIndex, weight, reps, extra = {}) {
     const ex = exercise;
     const record = {
       workoutId: current.workoutId,
@@ -180,12 +221,23 @@ const Workout = (() => {
       date: new Date().toISOString(),
     };
     if (ex.plannedId && ex.plannedId !== ex.id) record.plannedExerciseId = ex.plannedId;
+    if (extra.repsL != null) { record.repsL = extra.repsL; record.repsR = extra.repsR; }
+    if (extra.drops && extra.drops.length) record.drops = extra.drops;
     const id = await DB.add('sets', record);
     record.id = id;
     current.completedSets.push(record);
     await DB.rebuildExerciseHistory(ex.id);
     updateProgressBar();
     return id;
+  }
+
+  // Série déjà validée modifiée (ajout / retrait d'un dégressif)
+  async function updateSetRecord(rec) {
+    await DB.put('sets', rec);
+    const k = current.completedSets.findIndex(x => x.id === rec.id);
+    if (k >= 0) current.completedSets[k] = rec;
+    await DB.rebuildExerciseHistory(rec.exerciseId);
+    updateProgressBar();
   }
 
   async function unlogSet(exerciseId, setRecordId) {
@@ -202,7 +254,8 @@ const Workout = (() => {
     workout.finishedAt = new Date().toISOString();
     workout.note = note;
     workout.totalSets = current.completedSets.length;
-    workout.totalVolume = current.completedSets.reduce((a, s) => a + (s.weight * s.reps), 0);
+    workout.totalVolume = current.completedSets.reduce((a, s) => a + setVolume(s), 0);
+    workout.warmups = current.warmups || [];
     workout.exercises = current.exercises.map(e => ({ ...e }));
     workout.plannedExercises = current.plannedExercises;
     workout.swaps = current.swaps;
@@ -246,6 +299,7 @@ const Workout = (() => {
       restBetweenExercises: (session && session.restBetweenExercises) || 150,
       startedAt: workout.date,
       completedSets: existingSets.map(s => ({ ...s })),
+      warmups: Array.isArray(workout.warmups) ? workout.warmups : [],
     };
     renderWorkout();
     openModal('workout-modal');
@@ -469,7 +523,7 @@ const Workout = (() => {
     const sets = document.getElementById('wk-sets-val');
     if (sets) sets.innerHTML = `${doneSets}<small>/${totalSets}</small>`;
     const vol = document.getElementById('wk-vol-val');
-    if (vol) vol.textContent = fmtKg(current.completedSets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0));
+    if (vol) vol.textContent = fmtKg(current.completedSets.reduce((a, s) => a + setVolume(s), 0));
     document.querySelectorAll('.ex-chip').forEach(chip => {
       const ex = current.exercises[+chip.dataset.i];
       if (ex) chip.classList.toggle('done', isExDone(ex));
@@ -584,15 +638,25 @@ const Workout = (() => {
     return { exerciseId: exId, lastDate: list[0].date, lastSets: [...byIndex.values()].sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0)) };
   }
 
+  // Échauffements faits la dernière fois sur cet exercice
+  async function priorWarmups(exId) {
+    const ws = (await DB.getAll('workouts'))
+      .filter(w => w.id !== current.workoutId && Array.isArray(w.warmups) && w.warmups.some(x => x.exerciseId === exId))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    return ws.length ? ws[0].warmups.filter(x => x.exerciseId === exId) : [];
+  }
+
   async function renderExerciseCard(ex, index) {
     const card = document.createElement('section');
     card.className = 'card exercise-card';
     const lastSession = await priorHistory(ex.id);
+    const prevWarm = await priorWarmups(ex.id);
     const hasPrior = !!lastSession;
     const suggestion = hasPrior ? computeSuggestion(ex, lastSession) : null;
     const levels = Activation.forExercise(ex);
     const repsTarget = ex.isTime ? `${ex.repsMin}-${ex.repsMax} s` : `${ex.repsMin}-${ex.repsMax}`;
     const swapped = ex.plannedId && ex.plannedId !== ex.id;
+    const uni = !!ex.perSide;
 
     const top = Body.rowsFrom(levels).slice(0, 3);
     const lastSets = hasPrior ? lastSession.lastSets.slice().sort((x, y) => (x.setIndex ?? 0) - (y.setIndex ?? 0)) : [];
@@ -601,7 +665,7 @@ const Workout = (() => {
         <button type="button" class="ex-figure" aria-label="Voir les muscles de ${ex.name} en grand">${Body.pair(levels, { label: false })}</button>
         <div class="ex-info">
           <p class="eyebrow">Exercice ${index + 1}/${current.exercises.length}${swapped ? ' · <span class="accent">remplacé</span>' : ''}</p>
-          <h3 class="ex-name">${ex.name}${ex.perSide ? ' <span class="muted small">/ côté</span>' : ''}</h3>
+          <h3 class="ex-name">${ex.name}${uni ? ' <span class="muted small">/ côté</span>' : ''}</h3>
           <div class="target-chips">
             <span class="tchip"><b>${ex.sets}</b> séries</span>
             <span class="tchip"><b>${repsTarget}</b>${ex.isTime ? '' : ' reps'}</span>
@@ -612,18 +676,25 @@ const Workout = (() => {
       </div>
       ${ex.note ? `<p class="ex-note">${ex.note}</p>` : ''}
       ${suggestion ? `<div class="hint">${Icons.trend}<div><p class="hint-title">Conseil de progression</p><p class="hint-text">${suggestion}</p></div></div>` : ''}
+      <div class="warm-block" hidden>
+        <p class="warm-title">Échauffement <span>· hors stats</span></p>
+        <div class="warm-list"></div>
+      </div>
       <div class="sets-table" role="table" aria-label="Séries de ${ex.name}">
-        <div class="sets-head" role="row"><span aria-label="Série">#</span><span title="Ta série de la dernière fois">Avant</span><span>kg</span><span>${ex.isTime ? 'Sec.' : 'Reps'}</span><span></span></div>
+        <div class="sets-head${uni ? ' uni' : ''}" role="row"><span aria-label="Série">#</span><span title="Ta série de la dernière fois">Avant</span><span>kg</span>${uni ? '<span title="Gauche">G</span><span title="Droite">D</span>' : `<span>${ex.isTime ? 'Sec.' : 'Reps'}</span>`}<span></span></div>
         <div class="sets-list"></div>
       </div>
       <div class="set-tools">
         <button type="button" class="add-set" data-ex="add-set">${Icons.plus} Ajouter une série</button>
         <button type="button" class="add-set remove-set" data-ex="remove-set" title="Retire la dernière série" ${ex.sets > 1 ? '' : 'hidden'}>${Icons.trash} Retirer une série</button>
+        <button type="button" class="add-set" data-ex="add-warm">${Icons.plus} Échauffement</button>
+        <button type="button" class="add-set" data-ex="add-drop" title="Charge baissée en fin de série">${Icons.down} Dégressif</button>
       </div>
       <div class="ex-actions">
         <button type="button" class="act" data-ex="replace">${Icons.swap}<span>Remplacer</span></button>
         <button type="button" class="act" data-ex="muscles">${Icons.tabSessions}<span>Muscles</span></button>
         <a class="act" href="${Exercises.buildYouTubeUrl(ex.name)}" target="_blank" rel="noopener">${Icons.play}<span>Technique</span></a>
+        <button type="button" class="act${uni ? ' on' : ''}" data-ex="uni" aria-pressed="${uni}" title="Reps gauche et droite séparées"><span class="gd-ico">G|D</span><span>Unilatéral</span></button>
         <button type="button" class="act danger" data-ex="remove">${Icons.trash}<span>Retirer</span></button>
       </div>
       <p class="small muted last-line">${hasPrior ? 'Dernier passage le ' + new Date(lastSets[0].date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : 'Premier passage sur cet exercice.'}</p>
@@ -633,11 +704,14 @@ const Workout = (() => {
     card.querySelector('[data-ex="muscles"]').addEventListener('click', openMuscles);
     card.querySelector('[data-ex="replace"]').addEventListener('click', () => replaceExercise(index));
     card.querySelector('[data-ex="remove"]').addEventListener('click', () => removeExercise(index));
+    const setsList = card.querySelector('.sets-list');
+    const groups = () => [...setsList.querySelectorAll('.set-group')];
+
     card.querySelector('[data-ex="add-set"]').addEventListener('click', async () => {
       ex.sets = (ex.sets || 0) + 1;
       await DB.logEvent('set_added', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, sets: ex.sets });
       await persistWorkoutState();
-      card.querySelector('.sets-list').appendChild(buildSetRow(ex, ex.sets - 1, lastSets[lastSets.length - 1], lastSets[ex.sets - 1] || null));
+      setsList.appendChild(buildSetGroup(ex, ex.sets - 1, lastSets[lastSets.length - 1], lastSets[ex.sets - 1] || null));
       card.querySelector('.tchip b').textContent = ex.sets;
       card.querySelector('[data-ex="remove-set"]').hidden = ex.sets <= 1;
       updateProgressBar();
@@ -647,20 +721,86 @@ const Workout = (() => {
       if ((ex.sets || 0) <= 1) return;
       const last = ex.sets - 1;
       const done = current.completedSets.find(s => s.exerciseId === ex.id && s.setIndex === last);
-      if (done && !await confirmDialog(`La série ${last + 1} (${String(done.weight).replace('.', ',')} kg × ${done.reps}) est déjà validée. Elle sera supprimée.`, { title: 'Retirer cette série ?', confirmLabel: 'Retirer' })) return;
+      if (done && !await confirmDialog(`La série ${last + 1} (${fmtSet(done)}) est déjà validée. Elle sera supprimée.`, { title: 'Retirer cette série ?', confirmLabel: 'Retirer' })) return;
       if (done) await unlogSet(ex.id, done.id);
       ex.sets = last;
       await DB.logEvent('set_removed', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, sets: ex.sets, hadData: !!done });
       await persistWorkoutState();
-      const rows = card.querySelectorAll('.sets-list .set-row');
-      if (rows.length) rows[rows.length - 1].remove();
+      const gs = groups();
+      if (gs.length) gs[gs.length - 1].remove();
       card.querySelector('.tchip b').textContent = ex.sets;
       card.querySelector('[data-ex="remove-set"]').hidden = ex.sets <= 1;
       updateProgressBar();
     });
+    // Dégressif : sur la série en cours (la 1re non validée), sinon la dernière
+    card.querySelector('[data-ex="add-drop"]').addEventListener('click', () => {
+      const gs = groups();
+      if (!gs.length) return;
+      const g = gs.find(x => !x.isDone()) || gs[gs.length - 1];
+      g.addDrop();
+    });
+    // Unilatéral : reps gauche / droite séparées (gardé pour les prochaines fois)
+    card.querySelector('[data-ex="uni"]').addEventListener('click', async () => {
+      ex.perSide = !ex.perSide;
+      await DB.logEvent('exercise_perside', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, perSide: ex.perSide });
+      await applyToSession(sess => {
+        const t = sess.exercises.find(e => e.id === ex.id || e.id === ex.plannedId);
+        if (t) t.perSide = ex.perSide;
+      }, 'workout_perside');
+      await persistWorkoutState();
+      showToast(ex.perSide ? 'Unilatéral : reps gauche et droite' : 'Reps des deux côtés ensemble');
+      goTo(index);
+    });
 
-    const setsList = card.querySelector('.sets-list');
-    for (let s = 0; s < ex.sets; s++) setsList.appendChild(buildSetRow(ex, s, lastSets[s] || lastSets[lastSets.length - 1], lastSets[s] || null));
+    // ---- Échauffement (gardé dans la séance, hors séries / volume / stats)
+    const warmList = card.querySelector('.warm-list');
+    const warmBlock = card.querySelector('.warm-block');
+    const addWarm = (rec = null) => {
+      const k = warmList.children.length;
+      const ph = prevWarm[k] || null;
+      const r = document.createElement('div');
+      r.className = 'set-row warm';
+      r.innerHTML = `
+        <button type="button" class="row-del" aria-label="Supprimer l'échauffement ${k + 1}">${Icons.x}</button>
+        <span class="set-prev">${ph ? `${fmtN(ph.weight)} × ${ph.reps}` : '—'}</span>
+        <input type="number" inputmode="decimal" step="0.25" class="in-w" placeholder="${ph ? ph.weight : 'kg'}" aria-label="Charge en kg, échauffement ${k + 1}">
+        <input type="number" inputmode="numeric" class="in-reps" placeholder="${ph ? ph.reps : 'reps'}" aria-label="Répétitions, échauffement ${k + 1}">
+        <button type="button" class="validate-set" aria-label="Valider l'échauffement ${k + 1}">${Icons.check}</button>`;
+      const wIn = r.querySelector('.in-w');
+      const rIn = r.querySelector('.in-reps');
+      let wrec = rec;
+      const setDone = on => { r.classList.toggle('done', on); wIn.disabled = rIn.disabled = on; };
+      if (rec) { wIn.value = rec.weight; rIn.value = rec.reps; setDone(true); }
+      r.querySelector('.validate-set').addEventListener('click', async () => {
+        if (wrec) {
+          current.warmups = current.warmups.filter(x => x.id !== wrec.id);
+          wrec = null;
+          setDone(false);
+          await persistWorkoutState();
+          return;
+        }
+        const w = wIn.value !== '' ? parseFloat(wIn.value) || 0 : (ph ? ph.weight : 0);
+        const reps = rIn.value !== '' ? parseInt(rIn.value, 10) : (ph ? ph.reps : null);
+        if (!(reps > 0)) { alert('Indique les reps.'); rIn.focus(); return; }
+        wIn.value = w; rIn.value = reps;
+        wrec = { id: 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), exerciseId: ex.id, exerciseName: ex.name, weight: w, reps, date: new Date().toISOString() };
+        current.warmups.push(wrec);
+        setDone(true);
+        await persistWorkoutState();
+      });
+      r.querySelector('.row-del').addEventListener('click', async () => {
+        if (wrec) { current.warmups = current.warmups.filter(x => x.id !== wrec.id); await persistWorkoutState(); }
+        r.remove();
+        if (!warmList.children.length) warmBlock.hidden = true;
+      });
+      warmBlock.hidden = false;
+      warmList.appendChild(r);
+      return r;
+    };
+    current.warmups.filter(x => x.exerciseId === ex.id).forEach(w => addWarm(w));
+    card.querySelector('[data-ex="add-warm"]').addEventListener('click', () => addWarm());
+
+    for (let s = 0; s < ex.sets; s++) setsList.appendChild(buildSetGroup(ex, s, lastSets[s] || lastSets[lastSets.length - 1], lastSets[s] || null));
     return card;
   }
 
@@ -722,56 +862,166 @@ const Workout = (() => {
     return `Reste à <strong>${fmt(W)} kg</strong> (dernière fois ${repsList}, ${total}/${goal}${unit}). Vise +1 rep sur une ou plusieurs séries.`;
   }
 
-  function buildSetRow(ex, setIndex, prev, sameSet = prev) {
+  const fmtN = n => String(n).replace('.', ',');
+  const repsTxt = s => (s.repsL != null && s.repsR != null && s.repsL !== s.repsR) ? `${s.repsL}/${s.repsR}` : `${s.reps}`;
+  const fmtSet = s => `${fmtN(s.weight)} × ${repsTxt(s)}` + (s.drops && s.drops.length ? ' ' + s.drops.map(d => `↘ ${fmtN(d.weight)} × ${repsTxt(d)}`).join(' ') : '');
+
+  // Champs de reps : un seul, ou gauche + droite en mode unilatéral
+  function repsCells(ex, label, ph) {
+    if (ex.perSide) {
+      const l = ph ? (ph.repsL ?? ph.reps) : 'G';
+      const r = ph ? (ph.repsR ?? ph.reps) : 'D';
+      return `<input type="number" inputmode="numeric" class="in-l" placeholder="${l}" aria-label="Gauche, ${label}">`
+        + `<input type="number" inputmode="numeric" class="in-r" placeholder="${r}" aria-label="Droite, ${label}">`;
+    }
+    return `<input type="number" inputmode="numeric" class="in-reps" placeholder="${ph ? ph.reps : (ex.isTime ? 's' : 'reps')}" aria-label="${ex.isTime ? 'Secondes' : 'Répétitions'}, ${label}">`;
+  }
+
+  // Lit une ligne. Champ vide = valeur grisée (fb). En unilatéral, un seul
+  // côté rempli vaut pour les deux. Renvoie null s'il manque les reps ;
+  // weight vaut null si aucune charge n'est connue.
+  function readRow(row, ex, fb) {
+    const wIn = row.querySelector('.in-w');
+    const w = wIn.value !== '' ? (parseFloat(wIn.value) || 0) : (fb ? fb.weight : null);
+    if (ex.perSide) {
+      const lv = row.querySelector('.in-l').value, rv = row.querySelector('.in-r').value;
+      let l = lv !== '' ? parseInt(lv, 10) : null;
+      let r = rv !== '' ? parseInt(rv, 10) : null;
+      if (l == null && r != null) l = r;
+      else if (r == null && l != null) r = l;
+      if (l == null && fb) { l = fb.repsL ?? fb.reps; r = fb.repsR ?? fb.reps; }
+      if (l == null || r == null || !(l > 0 || r > 0)) return null;
+      return { weight: w, reps: Math.min(l, r), repsL: l, repsR: r };
+    }
+    const rv = row.querySelector('.in-reps').value;
+    const r = rv !== '' ? parseInt(rv, 10) : (fb ? fb.reps : null);
+    if (!(r > 0)) return null;
+    return { weight: w, reps: r };
+  }
+
+  function fillRow(row, ex, v) {
+    row.querySelector('.in-w').value = v.weight;
+    if (ex.perSide) {
+      row.querySelector('.in-l').value = v.repsL ?? v.reps;
+      row.querySelector('.in-r').value = v.repsR ?? v.reps;
+    } else {
+      row.querySelector('.in-reps').value = v.reps;
+    }
+  }
+
+  // Une série = sa ligne + ses éventuels dégressifs (même série, charge baissée).
+  // Les dégressifs sont rangés DANS la série (record.drops) : ils comptent
+  // dans le volume mais pas comme des séries en plus.
+  function buildSetGroup(ex, setIndex, prev, sameSet = prev) {
+    const group = document.createElement('div');
+    group.className = 'set-group';
     const row = document.createElement('div');
-    row.className = 'set-row';
+    row.className = 'set-row' + (ex.perSide ? ' uni' : '');
     row.setAttribute('role', 'row');
-    const unit = ex.isTime ? 's' : 'reps';
-    const fmtPrev = sameSet ? `${String(sameSet.weight).replace('.', ',')} × ${sameSet.reps}` : '—';
+    const label = `série ${setIndex + 1}`;
+    const prevTxt = sameSet ? fmtSet(sameSet) : '—';
     row.innerHTML = `
       <span class="set-num">${setIndex + 1}</span>
-      <span class="set-prev">${fmtPrev}</span>
-      <input type="number" inputmode="decimal" step="0.25" placeholder="${prev ? prev.weight : 'kg'}" aria-label="Charge en kg, série ${setIndex + 1}">
-      <input type="number" inputmode="numeric" placeholder="${prev ? prev.reps : unit}" aria-label="${ex.isTime ? 'Secondes' : 'Répétitions'}, série ${setIndex + 1}">
-      <button type="button" class="validate-set" aria-label="Valider la série ${setIndex + 1}">${Icons.check}</button>
+      <span class="set-prev" title="${prevTxt}">${prevTxt}</span>
+      <input type="number" inputmode="decimal" step="0.25" class="in-w" placeholder="${prev ? prev.weight : 'kg'}" aria-label="Charge en kg, ${label}">
+      ${repsCells(ex, label, prev)}
+      <button type="button" class="validate-set" aria-label="Valider la ${label}">${Icons.check}</button>
     `;
+    group.appendChild(row);
     const btn = row.querySelector('.validate-set');
     const inputs = row.querySelectorAll('input');
-
-    const existing = current.completedSets.find(s => s.exerciseId === ex.id && s.setIndex === setIndex);
-    let setRecordId = existing ? existing.id : null;
+    let rec = current.completedSets.find(s => s.exerciseId === ex.id && s.setIndex === setIndex) || null;
     const markDone = (on) => {
       row.classList.toggle('done', on);
       inputs.forEach(i => i.disabled = on);
-      btn.setAttribute('aria-label', on ? `Série ${setIndex + 1} validée, toucher pour corriger` : `Valider la série ${setIndex + 1}`);
+      btn.setAttribute('aria-label', on ? `Série ${setIndex + 1} validée, toucher pour corriger` : `Valider la ${label}`);
     };
-    if (existing) {
-      inputs[0].value = existing.weight;
-      inputs[1].value = existing.reps;
+
+    const once = fn => { let busy = false; return async () => { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } }; };
+    const drops = [];
+    const prevDrops = (sameSet && sameSet.drops) || [];
+    async function syncDrops() {
+      if (!rec) return;
+      const list = drops.filter(x => x.done).map(x => x.data);
+      if (list.length) rec.drops = list; else delete rec.drops;
+      await updateSetRecord(rec);
+    }
+    function addDrop(data = null) {
+      const k = drops.length;
+      const ph = prevDrops[k] || null;
+      const dl = `dégressif ${k + 1}, ${label}`;
+      const d = document.createElement('div');
+      d.className = 'set-row drop' + (ex.perSide ? ' uni' : '');
+      d.innerHTML = `
+        <button type="button" class="row-del" aria-label="Supprimer le ${dl}">${Icons.x}</button>
+        <span class="set-prev drop-tag" title="Dégressif">↘${ph ? ' ' + fmtSet(ph) : ''}</span>
+        <input type="number" inputmode="decimal" step="0.25" class="in-w" placeholder="${ph ? ph.weight : 'kg'}" aria-label="Charge en kg, ${dl}">
+        ${repsCells(ex, dl, ph)}
+        <button type="button" class="validate-set" aria-label="Valider le ${dl}">${Icons.check}</button>`;
+      const item = { row: d, ph, done: false, data: null };
+      item.setDone = on => { item.done = on; d.classList.toggle('done', on); d.querySelectorAll('input').forEach(i => i.disabled = on); };
+      if (data) { fillRow(d, ex, data); item.data = data; item.setDone(true); }
+      d.querySelector('.validate-set').addEventListener('click', once(async () => {
+        if (item.done) { item.setDone(false); item.data = null; await syncDrops(); return; }
+        if (!rec) { await onValidate(); return; } // valide la série et ses dégressifs remplis
+        const v = readRow(d, ex, item.ph);
+        if (!v || v.weight == null) { alert('Indique la charge et les reps du dégressif.'); return; }
+        fillRow(d, ex, v);
+        item.data = v;
+        item.setDone(true);
+        await syncDrops();
+      }));
+      d.querySelector('.row-del').addEventListener('click', once(async () => {
+        drops.splice(drops.indexOf(item), 1);
+        d.remove();
+        if (item.done) await syncDrops();
+      }));
+      group.appendChild(d);
+      drops.push(item);
+      return d;
+    }
+    group.addDrop = () => { const d = addDrop(); d.classList.add('flash-new'); d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+    group.isDone = () => !!rec;
+
+    if (rec) {
+      fillRow(row, ex, rec);
       markDone(true);
+      (rec.drops || []).forEach(dd => addDrop(dd));
     }
 
-    let busy = false;
-    btn.addEventListener('click', async () => {
-      if (busy) return;
-      busy = true;
-      try { await onValidate(); } finally { busy = false; }
-    });
+    btn.addEventListener('click', once(onValidate));
     async function onValidate() {
-      if (row.classList.contains('done')) {
-        if (setRecordId) { await unlogSet(ex.id, setRecordId); setRecordId = null; }
+      if (rec) {
+        await unlogSet(ex.id, rec.id);
+        rec = null;
         markDone(false);
+        drops.forEach(x => { x.setDone(false); x.data = null; });
         return;
       }
-      // Champ vide = même valeur que la dernière fois (affichée en grisé) :
-      // on peut valider directement si la série précédente existe.
-      const w = inputs[0].value !== '' ? inputs[0].value : (prev ? prev.weight : 0); // 0 = poids du corps
-      const r = inputs[1].value !== '' ? inputs[1].value : (prev ? prev.reps : '');
-      if (!r) { alert(`Indique ${ex.isTime ? 'les secondes' : 'les reps'}.`); inputs[1].focus(); return; }
-      inputs[0].value = w;
-      inputs[1].value = r;
-      setRecordId = await logSet(ex, setIndex, w, r);
+      // Champ vide = même valeur que la dernière fois (affichée en grisé)
+      const v = readRow(row, ex, prev);
+      if (!v) {
+        alert(`Indique ${ex.isTime ? 'les secondes' : 'les reps'}.`);
+        (row.querySelector('.in-reps') || row.querySelector('.in-l')).focus();
+        return;
+      }
+      if (v.weight == null) v.weight = 0; // 0 = poids du corps
+      const dropList = [];
+      for (const x of drops) {
+        if (![...x.row.querySelectorAll('input')].some(i => i.value !== '')) continue;
+        const dv = readRow(x.row, ex, x.ph);
+        if (!dv || dv.weight == null) { alert('Complète le dégressif (charge et reps) ou supprime-le avec la croix.'); return; }
+        x.data = dv;
+        dropList.push(dv);
+      }
+      fillRow(row, ex, v);
+      const extra = {};
+      if (v.repsL != null) { extra.repsL = v.repsL; extra.repsR = v.repsR; }
+      if (dropList.length) extra.drops = dropList;
+      const id = await logSet(ex, setIndex, v.weight, v.reps, extra);
+      rec = current.completedSets.find(s => s.id === id) || null;
       markDone(true);
+      drops.forEach(x => { if (x.data) { fillRow(x.row, ex, x.data); x.setDone(true); } });
 
       const allDone = current.exercises.every(isExDone);
       if (allDone) { checkAllSetsCompleted(); return; }
@@ -783,7 +1033,7 @@ const Workout = (() => {
         startTimer(ex.rest);
       }
     }
-    return row;
+    return group;
   }
 
   function formatRest(sec) {
@@ -830,6 +1080,7 @@ const Workout = (() => {
     expandTimer,
     finishTimer,
     isActive: () => current !== null,
+    testSound: (kind, volume) => (kind === 'tick' ? playTick(volume) : playBeep(volume)),
   };
 })();
 

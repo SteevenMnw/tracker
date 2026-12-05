@@ -105,7 +105,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.3.3';
+const APP_VERSION = '4.4';
 
 const App = (() => {
   let charts = {};
@@ -682,7 +682,8 @@ const App = (() => {
 
     function draw() {
       const ids = order();
-      const vol = sets.reduce((a, s) => a + (s.weight || 0) * (s.reps || 0), 0);
+      const vol = sets.reduce((a, s) => a + setVolume(s), 0);
+      const repsOf = s => (s.repsL != null && s.repsR != null) ? (s.repsL === s.repsR ? `${s.repsL}` : `${s.repsL}/${s.repsR}`) : `${s.reps}`;
       const duration = formatDuration(workout.date, workout.finishedAt);
       const act = Activation.forExercises(ids.map(id => ({ id })));
       const swapOf = {};
@@ -710,6 +711,7 @@ const App = (() => {
             const best = list.reduce((b, s) => (s.weight || 0) * (1 + (s.reps || 0) / 30) > ((b && (b.weight || 0) * (1 + (b.reps || 0) / 30)) || 0) ? s : b, null);
             const e1rm = best && best.weight ? Math.round(best.weight * (1 + best.reps / 30)) : null;
             const sw = swapOf[id];
+            const warm = (workout.warmups || []).filter(w => w.exerciseId === id);
             return `
               <section class="card detail-ex">
                 <div class="detail-ex-top">
@@ -720,17 +722,28 @@ const App = (() => {
                     ${best ? `<p class="small muted">Meilleure série ${fmt(best.weight)} kg × ${best.reps}${e1rm ? ` · 1RM estimé ${e1rm} kg` : ''}</p>` : ''}
                   </div>
                 </div>
+                ${warm.length ? `<p class="small muted warm-line">Échauffement : ${warm.map(w => `${fmt(w.weight)} × ${w.reps}`).join(' · ')}</p>` : ''}
                 <div class="detail-sets">
-                  ${list.map((s, k) => `
-                    <div class="dset${editing ? ' editing' : ''}" data-set-id="${s.id}">
+                  ${list.map((s, k) => {
+                    const lr = s.repsL != null && s.repsR != null;
+                    return `
+                    <div class="dset${editing ? ' editing' : ''}${editing && lr ? ' lr' : ''}" data-set-id="${s.id}">
                       <span class="set-num">${k + 1}</span>
                       ${editing
                         ? `<input type="number" class="edit-weight" value="${s.weight}" step="0.25" inputmode="decimal" aria-label="Charge en kg, série ${k + 1}">
                            <span class="dset-x">×</span>
-                           <input type="number" class="edit-reps" value="${s.reps}" inputmode="numeric" aria-label="Répétitions, série ${k + 1}">
+                           ${lr
+                             ? `<input type="number" class="edit-reps-l" value="${s.repsL}" inputmode="numeric" aria-label="Reps gauche, série ${k + 1}"><input type="number" class="edit-reps-r" value="${s.repsR}" inputmode="numeric" aria-label="Reps droite, série ${k + 1}">`
+                             : `<input type="number" class="edit-reps" value="${s.reps}" inputmode="numeric" aria-label="Répétitions, série ${k + 1}">`}
                            <button type="button" class="icon-btn danger dset-del" aria-label="Supprimer la série ${k + 1}">${Icons.trash}</button>`
-                        : `<span class="dset-val"><b>${fmt(s.weight)}</b> kg</span><span class="dset-x">×</span><span class="dset-val"><b>${s.reps}</b> reps</span>`}
-                    </div>`).join('')}
+                        : `<span class="dset-val"><b>${fmt(s.weight)}</b> kg</span><span class="dset-x">×</span><span class="dset-val"><b>${repsOf(s)}</b> ${lr ? 'G/D' : 'reps'}</span>`}
+                    </div>
+                    ${(s.drops || []).map((dd, j) => `
+                    <div class="dset-drop" data-set-id="${s.id}" data-drop="${j}">
+                      <span>↘ Dégressif <b>${fmt(dd.weight)}</b> kg × <b>${repsOf(dd)}</b></span>
+                      ${editing ? `<button type="button" class="icon-btn danger ddrop-del" aria-label="Supprimer ce dégressif">${Icons.x}</button>` : ''}
+                    </div>`).join('')}`;
+                  }).join('')}
                 </div>
               </section>`;
           }).join('')}
@@ -753,6 +766,20 @@ const App = (() => {
     overlay.addEventListener('click', async e => {
       const b = e.target.closest('[data-act]');
       const del = e.target.closest('.dset-del');
+      const ddel = e.target.closest('.ddrop-del');
+      if (ddel) {
+        const line = ddel.closest('.dset-drop');
+        const set = sets.find(s => s.id === parseInt(line.dataset.setId));
+        const j = parseInt(line.dataset.drop);
+        if (!set || !set.drops || !set.drops[j]) return;
+        const removed = set.drops.splice(j, 1)[0];
+        if (!set.drops.length) delete set.drops;
+        await DB.put('sets', set);
+        await DB.logEvent('past_drop_deleted', { workoutId, setId: set.id, exerciseId: set.exerciseId, drop: removed });
+        await afterChange(set.exerciseId);
+        draw();
+        return;
+      }
       if (b && b.dataset.act === 'close') { overlay.remove(); renderHistory(); return; }
       if (b && b.dataset.act === 'edit') { editing = !editing; draw(); return; }
       if (b && b.dataset.act === 'muscles') {
@@ -795,9 +822,12 @@ const App = (() => {
       if (!row) return;
       const set = sets.find(s => s.id === parseInt(row.dataset.setId));
       if (!set) return;
-      const before = { weight: set.weight, reps: set.reps };
+      const before = { weight: set.weight, reps: set.reps, repsL: set.repsL, repsR: set.repsR };
       if (input.classList.contains('edit-weight')) set.weight = parseFloat(String(input.value).replace(',', '.')) || 0;
       if (input.classList.contains('edit-reps')) set.reps = parseInt(input.value, 10) || 0;
+      if (input.classList.contains('edit-reps-l')) set.repsL = parseInt(input.value, 10) || 0;
+      if (input.classList.contains('edit-reps-r')) set.repsR = parseInt(input.value, 10) || 0;
+      if (set.repsL != null && set.repsR != null) set.reps = Math.min(set.repsL, set.repsR);
       await DB.put('sets', set);
       await DB.logEvent('past_set_edited', { workoutId, setId: set.id, exerciseId: set.exerciseId, before, after: { weight: set.weight, reps: set.reps } });
       await afterChange(set.exerciseId);
@@ -811,7 +841,7 @@ const App = (() => {
     if (!workout) return;
     const sets = await DB.getByIndex('sets', 'workoutId', workoutId);
     workout.totalSets = sets.length;
-    workout.totalVolume = sets.reduce((a, s) => a + (s.weight * s.reps), 0);
+    workout.totalVolume = sets.reduce((a, s) => a + setVolume(s), 0);
     await DB.put('workouts', workout);
   }
 
@@ -829,7 +859,7 @@ const App = (() => {
     const workouts = (await DB.getAll('workouts')).filter(w => w.finished);
     const allSets = await DB.getAll('sets');
 
-    const totalVol = allSets.reduce((a, s) => a + (s.weight * s.reps), 0);
+    const totalVol = allSets.reduce((a, s) => a + setVolume(s), 0);
     const totalSets = allSets.length;
 
     const setCount = {};
@@ -1302,6 +1332,8 @@ const App = (() => {
     const units = await DB.getSetting('units', 'metric');
     const sound = await DB.getSetting('soundEnabled', true);
     const vibration = await DB.getSetting('vibrationEnabled', true);
+    const soundVolume = Number(await DB.getSetting('soundVolume', 60));
+    const warn10 = await DB.getSetting('soundWarn10', true);
     const lastBackupAt = await DB.getSetting('lastBackupAt', null);
     const hasPreImport = !!localStorage.getItem(PRE_IMPORT_KEY);
 
@@ -1317,6 +1349,16 @@ const App = (() => {
         <h3>Notifications</h3>
         <label class="toggle-row"><span>Sons du timer</span>
           <input type="checkbox" id="set-sound" ${sound ? 'checked' : ''}></label>
+        <div class="volume-row">
+          <label for="set-volume">Volume de la sonnerie <b id="set-volume-val">${soundVolume} %</b></label>
+          <div class="volume-ctl">
+            <input type="range" id="set-volume" min="5" max="100" step="5" value="${soundVolume}">
+            <button type="button" class="btn btn-secondary btn-small" id="set-volume-test">Tester</button>
+          </div>
+        </div>
+        <label class="toggle-row"><span>Petit bip 10 s avant la fin</span>
+          <input type="checkbox" id="set-warn10" ${warn10 ? 'checked' : ''}></label>
+        <p class="small muted">Sur iPhone, le son suit le volume du téléphone : rien ne sort en mode silencieux.</p>
         <label class="toggle-row"><span>Vibration</span>
           <input type="checkbox" id="set-vib" ${vibration ? 'checked' : ''}></label>
       </section>
@@ -1349,6 +1391,14 @@ const App = (() => {
     });
     document.getElementById('set-sound').addEventListener('change', async e => { await DB.setSetting('soundEnabled', e.target.checked); });
     document.getElementById('set-vib').addEventListener('change', async e => { await DB.setSetting('vibrationEnabled', e.target.checked); });
+    const volIn = document.getElementById('set-volume');
+    volIn.addEventListener('input', () => { document.getElementById('set-volume-val').textContent = volIn.value + ' %'; });
+    volIn.addEventListener('change', async () => { await DB.setSetting('soundVolume', Number(volIn.value)); Workout.testSound('beep', Number(volIn.value)); });
+    document.getElementById('set-volume-test').addEventListener('click', () => {
+      Workout.testSound('tick', Number(volIn.value));
+      setTimeout(() => Workout.testSound('beep', Number(volIn.value)), 700);
+    });
+    document.getElementById('set-warn10').addEventListener('change', async e => { await DB.setSetting('soundWarn10', e.target.checked); });
     document.getElementById('export').addEventListener('click', async () => {
       if (await shareBackup()) renderSettings();
     });
