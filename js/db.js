@@ -91,16 +91,72 @@ async function exportAll() {
   return data;
 }
 
-async function importAll(data) {
+// Clé obligatoire des stores sans autoIncrement (sert à valider un fichier d'import)
+const REQUIRED_KEYS = {
+  settings: 'key',
+  exercise_history: 'exerciseId',
+  program_overrides: 'exerciseId',
+  custom_sessions: 'id',
+  custom_exercises: 'id',
+};
+
+// Vérifie qu'un fichier de sauvegarde est exploitable AVANT de toucher aux données.
+// Lève une erreur explicite sinon.
+function validateBackup(data) {
   const stores = ['workouts', 'sets', 'measurements', 'settings',
                   'exercise_history', 'program_overrides', 'custom_sessions', 'custom_exercises'];
-  for (const s of stores) {
-    if (!Array.isArray(data[s])) continue;
-    await clear(s);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error("Ce fichier n'est pas une sauvegarde Tracker.");
+  }
+  const present = stores.filter(s => Array.isArray(data[s]));
+  if (!present.includes('workouts') || !present.includes('sets')) {
+    throw new Error("Ce fichier n'est pas une sauvegarde Tracker (séances absentes).");
+  }
+  for (const s of present) {
     for (const item of data[s]) {
-      try { await add(s, item); } catch (e) { console.warn('skip', s, e); }
+      if (!item || typeof item !== 'object') throw new Error(`Donnée invalide dans « ${s} ».`);
+      const k = REQUIRED_KEYS[s];
+      if (k && (item[k] === undefined || item[k] === null)) {
+        throw new Error(`Donnée invalide dans « ${s} » (clé « ${k} » manquante).`);
+      }
     }
   }
+  return present;
+}
+
+// Import ATOMIQUE : tout est remplacé dans une seule transaction.
+// Si la moindre écriture échoue, la transaction est annulée et les données
+// actuelles restent intactes. Les stores absents du fichier ne sont pas touchés.
+async function importAll(data) {
+  const present = validateBackup(data);
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(present, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Import annulé'));
+    tx.onabort = () => reject(tx.error || new Error('Import annulé'));
+    try {
+      for (const s of present) {
+        const os = tx.objectStore(s);
+        os.clear();
+        for (const item of data[s]) os.put(item);
+      }
+    } catch (e) {
+      try { tx.abort(); } catch (_) {}
+      reject(e);
+    }
+  });
+}
+
+// Demande au navigateur de ne pas purger les données de l'app (best effort).
+async function requestPersistentStorage() {
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      if (await navigator.storage.persisted()) return true;
+      return await navigator.storage.persist();
+    }
+  } catch (e) {}
+  return false;
 }
 
 async function resetAll() {
@@ -113,4 +169,5 @@ window.DB = {
   put, add, get, del, getAll, clear, getByIndex,
   getSetting, setSetting,
   exportAll, importAll, resetAll,
+  validateBackup, requestPersistentStorage,
 };

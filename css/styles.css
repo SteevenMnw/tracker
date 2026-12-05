@@ -1366,3 +1366,12 @@ body.flash::after {
   .picker-overlay { align-items: center; }
   .session-meta-grid { grid-template-columns: repeat(4, 1fr); }
 }
+
+/* Rappel de sauvegarde */
+.backup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.backup-banner .btn { flex-shrink: 0; }

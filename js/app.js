@@ -74,6 +74,7 @@ const App = (() => {
     await renderSessions();
     registerServiceWorker();
     requestNotificationPermission();
+    DB.requestPersistentStorage();
   }
 
   function bindTabs() {
@@ -101,6 +102,12 @@ const App = (() => {
       document.getElementById('finish-modal').classList.remove('open');
       document.getElementById('finish-note').value = '';
       switchTab('history');
+      // Proposer une sauvegarde juste après la séance (le clic sert de geste
+      // utilisateur, requis par iOS pour ouvrir le menu de partage)
+      if (await confirmDialog('Séance enregistrée sur ce téléphone. Envoyer une sauvegarde maintenant (mail, Drive, frère…) ?',
+          { title: '💾 Sauvegarder ?', confirmLabel: 'Sauvegarder', danger: false })) {
+        await shareBackup();
+      }
     });
     document.getElementById('finish-cancel').addEventListener('click', () => {
       document.getElementById('finish-modal').classList.remove('open');
@@ -165,8 +172,19 @@ const App = (() => {
     const thisWeekCount = workouts.filter(w => new Date(w.date) >= weekStart).length;
     const totalCount = workouts.length;
 
+    // Rappel de sauvegarde : jamais sauvegardé avec des séances, ou > 7 jours
+    const lastBackupAt = await DB.getSetting('lastBackupAt', null);
+    const age = backupAgeDays(lastBackupAt);
+    const needsBackup = totalCount > 0 && (age === null || age >= 7);
+    const backupBanner = needsBackup ? `
+      <div class="banner banner-warning backup-banner">
+        <span>💾 ${age === null ? 'Tes données ne sont sauvegardées nulle part.' : `Dernière sauvegarde il y a ${age} jours.`}</span>
+        <button class="btn btn-small btn-primary" id="backup-now">Sauvegarder</button>
+      </div>` : '';
+
     let html = `
       <h1 class="screen-title">Séances</h1>
+      ${backupBanner}
       <div class="kpi-row">
         <div class="kpi-card">
           <span class="kpi-value">${thisWeekCount}</span>
@@ -311,6 +329,10 @@ const App = (() => {
       });
     });
     document.getElementById('create-session-btn').addEventListener('click', () => openCreateSession());
+    const backupNow = document.getElementById('backup-now');
+    if (backupNow) backupNow.addEventListener('click', async () => {
+      if (await shareBackup()) renderSessions();
+    });
   }
 
   function computeStreak(workouts) {
@@ -1331,6 +1353,8 @@ const App = (() => {
     const units = await DB.getSetting('units', 'metric');
     const sound = await DB.getSetting('soundEnabled', true);
     const vibration = await DB.getSetting('vibrationEnabled', true);
+    const lastBackupAt = await DB.getSetting('lastBackupAt', null);
+    const hasPreImport = !!localStorage.getItem(PRE_IMPORT_KEY);
 
     root.innerHTML = `<h1 class="screen-title">Réglages</h1>
       <section class="card">
@@ -1349,15 +1373,18 @@ const App = (() => {
       </section>
       <section class="card">
         <h3>💾 Données</h3>
-        <button class="btn btn-ghost btn-block" id="export">📤 Exporter (JSON)</button>
+        <p class="muted small">Tes données ne sont que sur ce téléphone. Sauvegarde régulièrement et envoie le fichier ailleurs (mail, Drive, à ton frère…).</p>
+        <p class="small" id="backup-status"><strong>${backupLabel(lastBackupAt)}</strong></p>
+        <button class="btn btn-primary btn-block" id="export">📤 Sauvegarder mes données</button>
         <label class="btn btn-ghost btn-block" style="margin-top:8px;">
-          📥 Importer (JSON)
-          <input id="import" type="file" accept="application/json" hidden>
+          📥 Restaurer une sauvegarde
+          <input id="import" type="file" accept="application/json,.json" hidden>
         </label>
+        ${hasPreImport ? `<button class="btn btn-ghost btn-block" id="undo-import" style="margin-top:8px;">↩️ Annuler le dernier import</button>` : ''}
         <button class="btn btn-danger btn-block" id="reset" style="margin-top:8px;">⚠️ Reset complet</button>
       </section>
       <section class="card center">
-        <p class="muted small">Tracker Muscu · 100% offline · v3.2</p>
+        <p class="muted small">Tracker Muscu · 100% offline · v3.3</p>
       </section>
     `;
 
@@ -1373,37 +1400,122 @@ const App = (() => {
     });
     document.getElementById('set-sound').addEventListener('change', async e => { await DB.setSetting('soundEnabled', e.target.checked); });
     document.getElementById('set-vib').addEventListener('change', async e => { await DB.setSetting('vibrationEnabled', e.target.checked); });
-    document.getElementById('export').addEventListener('click', exportData);
+    document.getElementById('export').addEventListener('click', async () => {
+      if (await shareBackup()) renderSettings();
+    });
     document.getElementById('import').addEventListener('change', importData);
+    const undoBtn = document.getElementById('undo-import');
+    if (undoBtn) undoBtn.addEventListener('click', undoImport);
     document.getElementById('reset').addEventListener('click', async () => {
-      if (await confirmDialog('Toutes tes données seront effacées. Cette action est irréversible.', { title: 'Reset complet ?', confirmLabel: 'Tout effacer' })) {
+      if (!await confirmDialog('Toutes tes données seront effacées. Cette action est irréversible. As-tu fait une sauvegarde récente ?', { title: 'Reset complet ?', confirmLabel: 'Continuer' })) return;
+      if (await confirmDialog('Dernière confirmation : tout effacer définitivement ?', { title: 'Vraiment tout effacer ?', confirmLabel: 'Tout effacer' })) {
         await DB.resetAll();
         location.reload();
       }
     });
   }
 
-  async function exportData() {
+  // ======== SAUVEGARDE ========
+  const PRE_IMPORT_KEY = 'tracker-before-import';
+
+  // Crée le fichier de sauvegarde et ouvre le menu de partage (mail, Drive,
+  // WhatsApp, frère…). Repli : téléchargement classique. Renvoie true si fait.
+  async function shareBackup() {
     const data = await DB.exportAll();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `tracker-export-${new Date().toISOString().slice(0,10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const json = JSON.stringify(data, null, 2);
+    const name = `tracker-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+    try {
+      const file = new File([json], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: 'Sauvegarde Tracker' });
+        } catch (err) {
+          // Safari peut refuser si la préparation du fichier a pris trop de temps
+          // après le clic : on redemande un clic, le fichier étant déjà prêt.
+          if (!err || err.name !== 'NotAllowedError') throw err;
+          if (!await confirmDialog('Le fichier de sauvegarde est prêt.', { title: '💾 Sauvegarde', confirmLabel: 'Partager', danger: false })) return false;
+          await navigator.share({ files: [file], title: 'Sauvegarde Tracker' });
+        }
+      } else {
+        const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return false; // partage annulé
+      alert('Sauvegarde impossible : ' + err.message);
+      return false;
+    }
+    await DB.setSetting('lastBackupAt', new Date().toISOString());
+    showToast('Sauvegarde créée ✔');
+    return true;
+  }
+
+  function backupAgeDays(lastBackupAt) {
+    if (!lastBackupAt) return null;
+    return Math.floor((Date.now() - new Date(lastBackupAt)) / 86400000);
+  }
+
+  function backupLabel(lastBackupAt) {
+    const d = backupAgeDays(lastBackupAt);
+    if (d === null) return 'Jamais sauvegardé';
+    if (d === 0) return "Dernière sauvegarde : aujourd'hui";
+    if (d === 1) return 'Dernière sauvegarde : hier';
+    return `Dernière sauvegarde : il y a ${d} jours`;
   }
 
   async function importData(e) {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
+    let data;
     try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      if (!await confirmDialog('Tes données actuelles seront remplacées.', { title: 'Importer ?', confirmLabel: 'Remplacer', danger: true })) return;
+      data = JSON.parse(await file.text());
+      DB.validateBackup(data); // vérifie AVANT de toucher quoi que ce soit
+    } catch (err) {
+      alert('Import refusé, rien n\'a été modifié.\n' + err.message);
+      return;
+    }
+    const nbWorkouts = data.workouts.filter(w => w.finished).length;
+    const date = data.exportedAt ? new Date(data.exportedAt).toLocaleDateString('fr-FR') : 'date inconnue';
+    const ok = await confirmDialog(
+      `Sauvegarde du ${date} : ${nbWorkouts} séance(s). Tes données actuelles seront remplacées. Une copie de l'état actuel est gardée pour pouvoir annuler.`,
+      { title: 'Restaurer cette sauvegarde ?', confirmLabel: 'Remplacer', danger: true });
+    if (!ok) return;
+    // Copie de secours de l'état actuel (best effort : localStorage peut être plein)
+    try {
+      localStorage.setItem(PRE_IMPORT_KEY, JSON.stringify(await DB.exportAll()));
+    } catch (err) {
+      const go = await confirmDialog(
+        "Impossible de garder une copie de l'état actuel (stockage plein). Continuer quand même ? Fais d'abord une sauvegarde si besoin.",
+        { title: 'Pas de copie de secours', confirmLabel: 'Continuer', danger: true });
+      if (!go) return;
+    }
+    try {
       await DB.importAll(data);
-      alert('Import réussi.');
-      location.reload();
-    } catch (err) { alert('Erreur import : ' + err.message); }
+    } catch (err) {
+      alert('Import échoué, tes données n\'ont pas été modifiées.\n' + err.message);
+      return;
+    }
+    alert('Restauration réussie.');
+    location.reload();
+  }
+
+  async function undoImport() {
+    const raw = localStorage.getItem(PRE_IMPORT_KEY);
+    if (!raw) return;
+    if (!await confirmDialog("Revenir à l'état d'avant le dernier import ?", { title: 'Annuler l\'import ?', confirmLabel: 'Revenir', danger: true })) return;
+    try {
+      await DB.importAll(JSON.parse(raw));
+    } catch (err) {
+      alert('Échec, rien n\'a été modifié.\n' + err.message);
+      return;
+    }
+    localStorage.removeItem(PRE_IMPORT_KEY);
+    alert('État d\'avant import restauré.');
+    location.reload();
   }
 
   function registerServiceWorker() {
