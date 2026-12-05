@@ -1881,3 +1881,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
     }
   }
 }
+
+/* iPhone : rien sous l'encoche / la barre d'état (boutons à moitié cliquables) */
+.editor-overlay .sheet { height: 100vh; height: 100dvh; max-height: none; padding-top: 0; }
+.editor-overlay .sheet-bar { top: 0; margin: 0 -16px 12px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; border-bottom: 1px solid var(--border); align-items: center; }
+.sheet, .picker-dialog { max-height: calc(100vh - env(safe-area-inset-top) - 16px); max-height: calc(100dvh - env(safe-area-inset-top) - 16px); }
+label.ed-note { display: flex; flex-direction: column; gap: 4px; padding: 0; margin-top: 10px; font-size: 11px; color: var(--text-muted); }
+label.ed-note input { width: 100%; padding: 9px 10px; font-size: 14px; }

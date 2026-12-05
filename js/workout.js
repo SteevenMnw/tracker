@@ -213,6 +213,7 @@ const Workout = (() => {
     await DB.put('workouts', workout);
     cancelTimer();
     clearInterval(elapsedTimer);
+    document.getElementById('bravo-modal').classList.remove('open');
     closeModal('workout-modal');
     current = null;
   }
@@ -254,6 +255,7 @@ const Workout = (() => {
     await persistWorkoutState();
     cancelTimer();
     clearInterval(elapsedTimer);
+    document.getElementById('bravo-modal').classList.remove('open');
     closeModal('workout-modal');
     current = null;
   }
@@ -270,6 +272,7 @@ const Workout = (() => {
     current = null;
     cancelTimer();
     clearInterval(elapsedTimer);
+    document.getElementById('bravo-modal').classList.remove('open');
     closeModal('workout-modal');
   }
 
@@ -715,11 +718,13 @@ const Workout = (() => {
         markDone(false);
         return;
       }
-      // Champ vide = même valeur que la dernière fois (affichée en grisé)
-      const w = inputs[0].value !== '' ? inputs[0].value : (prev ? prev.weight : 0);
-      const r = inputs[1].value !== '' ? inputs[1].value : '';
-      if (!r) { alert(`Indique ${ex.isTime ? 'les secondes' : 'les reps'}.`); return; }
+      // Champ vide = même valeur que la dernière fois (affichée en grisé) :
+      // on peut valider directement si la série précédente existe.
+      const w = inputs[0].value !== '' ? inputs[0].value : (prev ? prev.weight : 0); // 0 = poids du corps
+      const r = inputs[1].value !== '' ? inputs[1].value : (prev ? prev.reps : '');
+      if (!r) { alert(`Indique ${ex.isTime ? 'les secondes' : 'les reps'}.`); inputs[1].focus(); return; }
       inputs[0].value = w;
+      inputs[1].value = r;
       setRecordId = await logSet(ex, setIndex, w, r);
       markDone(true);
 
@@ -755,17 +760,9 @@ const Workout = (() => {
   function showBravoModal() {
     const modal = document.getElementById('bravo-modal');
     modal.classList.add('open');
-    const contBtn = document.getElementById('bravo-continue');
-    const finBtn = document.getElementById('bravo-finish');
-    function cleanup() {
-      modal.classList.remove('open');
-      contBtn.removeEventListener('click', onContinue);
-      finBtn.removeEventListener('click', onFinish);
-    }
-    function onContinue() { cleanup(); }
-    function onFinish() { cleanup(); promptFinish(); }
-    contBtn.addEventListener('click', onContinue);
-    finBtn.addEventListener('click', onFinish);
+    // onclick (et non addEventListener) : jamais de gestionnaires en double
+    document.getElementById('bravo-continue').onclick = () => modal.classList.remove('open');
+    document.getElementById('bravo-finish').onclick = () => { modal.classList.remove('open'); promptFinish(); };
   }
 
   function promptFinish() {
