@@ -2,7 +2,7 @@
 // service-worker.js — Cache complet pour fonctionnement 100% offline
 // ============================================================================
 
-const CACHE_VERSION = 'tracker-v32';
+const CACHE_VERSION = 'tracker-v34';
 
 const ASSETS = [
   './',
@@ -33,7 +33,7 @@ self.addEventListener('install', event => {
     caches.open(CACHE_VERSION).then(cache => {
       return Promise.all(
         ASSETS.map(url =>
-          cache.add(url).catch(err => console.warn('SW skip', url, err))
+          cache.add(new Request(url, { cache: 'reload' })).catch(err => console.warn('SW skip', url, err))
         )
       );
     })

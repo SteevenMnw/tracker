@@ -214,6 +214,7 @@ const Workout = (() => {
     cancelTimer();
     clearInterval(elapsedTimer);
     document.getElementById('bravo-modal').classList.remove('open');
+    document.querySelectorAll('.toast-undo').forEach(t => t.remove());
     closeModal('workout-modal');
     current = null;
   }
@@ -256,6 +257,7 @@ const Workout = (() => {
     cancelTimer();
     clearInterval(elapsedTimer);
     document.getElementById('bravo-modal').classList.remove('open');
+    document.querySelectorAll('.toast-undo').forEach(t => t.remove());
     closeModal('workout-modal');
     current = null;
   }
@@ -273,6 +275,7 @@ const Workout = (() => {
     cancelTimer();
     clearInterval(elapsedTimer);
     document.getElementById('bravo-modal').classList.remove('open');
+    document.querySelectorAll('.toast-undo').forEach(t => t.remove());
     closeModal('workout-modal');
   }
 
@@ -375,14 +378,36 @@ const Workout = (() => {
 
   async function removeExercise(i) {
     const cur = current.exercises[i];
-    const permanent = await confirmDialog(`Retirer « ${cur.name} » de cette séance. Le retirer aussi pour les prochaines fois ?`, { title: 'Retirer l\'exercice', confirmLabel: 'Aussi les prochaines fois', danger: true });
-    if (!permanent && !await confirmDialog(`Retirer « ${cur.name} » seulement aujourd'hui ?`, { title: 'Retirer aujourd\'hui', confirmLabel: 'Retirer', danger: false })) return;
+    const choice = await choiceDialog({
+      title: `Retirer « ${cur.name} » ?`,
+      message: setsDoneFor(cur) ? 'Les séries déjà validées restent enregistrées.' : 'Tu pourras annuler juste après.',
+      choices: [
+        { value: 'today', label: 'Seulement aujourd\'hui', kind: 'primary' },
+        { value: 'always', label: 'Aussi des prochaines séances', kind: 'danger' },
+      ],
+    });
+    if (!choice) return;
+    const permanent = choice === 'always';
+    const snapshot = { exercises: current.exercises.slice(), plannedExercises: current.plannedExercises && current.plannedExercises.slice(), activeIndex: current.activeIndex };
+    const sessionBefore = permanent ? JSON.parse(JSON.stringify((await Program.getAllSessions())[current.sessionId] || null)) : null;
     current.exercises.splice(i, 1);
     current.activeIndex = Math.max(0, Math.min(current.activeIndex, current.exercises.length - 1));
     await DB.logEvent('exercise_removed', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: cur.id, exerciseName: cur.name, setsDone: setsDoneFor(cur), permanent });
     if (permanent) await applyToSession(s => { s.exercises = s.exercises.filter(e => e.id !== cur.id && e.id !== cur.plannedId); }, 'workout_remove');
     await persistWorkoutState();
     renderWorkout();
+    const wid = current.workoutId;
+    showUndoToast(permanent ? 'Exercice retiré de la séance' : 'Exercice retiré pour aujourd\'hui', async () => {
+      if (!current || current.workoutId !== wid) return;
+      current.exercises = snapshot.exercises;
+      if (snapshot.plannedExercises) current.plannedExercises = snapshot.plannedExercises;
+      current.activeIndex = snapshot.activeIndex;
+      if (sessionBefore) await Editor.saveSession(sessionBefore, { reason: 'undo_workout_remove', workoutId: wid });
+      await DB.logEvent('exercise_restored', { workoutId: wid, sessionId: current.sessionId, exerciseId: cur.id, exerciseName: cur.name, permanent });
+      await persistWorkoutState();
+      renderWorkout();
+      showToast('Exercice remis');
+    });
   }
 
   // Changement d'exercice sans tout reconstruire : la nouvelle carte est
@@ -591,7 +616,10 @@ const Workout = (() => {
         <div class="sets-head" role="row"><span aria-label="Série">#</span><span title="Ta série de la dernière fois">Avant</span><span>kg</span><span>${ex.isTime ? 'Sec.' : 'Reps'}</span><span></span></div>
         <div class="sets-list"></div>
       </div>
-      <button type="button" class="add-set" data-ex="add-set">${Icons.plus} Ajouter une série</button>
+      <div class="set-tools">
+        <button type="button" class="add-set" data-ex="add-set">${Icons.plus} Ajouter une série</button>
+        <button type="button" class="add-set remove-set" data-ex="remove-set" title="Retire la dernière série" ${ex.sets > 1 ? '' : 'hidden'}>${Icons.trash} Retirer une série</button>
+      </div>
       <div class="ex-actions">
         <button type="button" class="act" data-ex="replace">${Icons.swap}<span>Remplacer</span></button>
         <button type="button" class="act" data-ex="muscles">${Icons.tabSessions}<span>Muscles</span></button>
@@ -611,6 +639,23 @@ const Workout = (() => {
       await persistWorkoutState();
       card.querySelector('.sets-list').appendChild(buildSetRow(ex, ex.sets - 1, lastSets[lastSets.length - 1], lastSets[ex.sets - 1] || null));
       card.querySelector('.tchip b').textContent = ex.sets;
+      card.querySelector('[data-ex="remove-set"]').hidden = ex.sets <= 1;
+      updateProgressBar();
+    });
+    // Retire la dernière série (celle ajoutée en trop, ou une série prévue non faite)
+    card.querySelector('[data-ex="remove-set"]').addEventListener('click', async () => {
+      if ((ex.sets || 0) <= 1) return;
+      const last = ex.sets - 1;
+      const done = current.completedSets.find(s => s.exerciseId === ex.id && s.setIndex === last);
+      if (done && !await confirmDialog(`La série ${last + 1} (${String(done.weight).replace('.', ',')} kg × ${done.reps}) est déjà validée. Elle sera supprimée.`, { title: 'Retirer cette série ?', confirmLabel: 'Retirer' })) return;
+      if (done) await unlogSet(ex.id, done.id);
+      ex.sets = last;
+      await DB.logEvent('set_removed', { workoutId: current.workoutId, sessionId: current.sessionId, exerciseId: ex.id, sets: ex.sets, hadData: !!done });
+      await persistWorkoutState();
+      const rows = card.querySelectorAll('.sets-list .set-row');
+      if (rows.length) rows[rows.length - 1].remove();
+      card.querySelector('.tchip b').textContent = ex.sets;
+      card.querySelector('[data-ex="remove-set"]').hidden = ex.sets <= 1;
       updateProgressBar();
     });
 

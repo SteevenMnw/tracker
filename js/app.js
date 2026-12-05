@@ -24,6 +24,50 @@ function confirmDialog(message, { title = 'Confirmation', confirmLabel = 'Suppri
   });
 }
 
+// Choix multiples : choices = [{ value, label, kind: 'primary'|'danger'|'ghost' }].
+// Fermer (fond ou « Annuler ») renvoie null.
+function choiceDialog({ title, message, choices }) {
+  return new Promise(resolve => {
+    const el = document.createElement('div');
+    el.className = 'modal-overlay open';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    const h = document.createElement('h3'); h.textContent = title;
+    const p = document.createElement('p'); p.className = 'muted'; p.textContent = message;
+    const actions = document.createElement('div'); actions.className = 'dialog-actions-vertical';
+    const done = v => { el.remove(); resolve(v); };
+    for (const c of [...choices, { value: null, label: 'Annuler', kind: 'ghost' }]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-' + (c.kind || 'ghost');
+      b.textContent = c.label;
+      b.addEventListener('click', () => done(c.value));
+      actions.appendChild(b);
+    }
+    box.append(h, p, actions);
+    el.appendChild(box);
+    el.addEventListener('click', e => { if (e.target === el) done(null); });
+    document.body.appendChild(el);
+  });
+}
+
+// Toast avec bouton « Annuler » (6 s)
+function showUndoToast(message, onUndo, duration = 6000) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const toast = document.createElement('div');
+  toast.className = 'toast toast-undo';
+  const span = document.createElement('span'); span.textContent = message;
+  const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Annuler';
+  toast.append(span, btn);
+  document.body.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add('show'));
+  const hide = () => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 300); };
+  const timer = setTimeout(hide, duration);
+  btn.addEventListener('click', async () => { clearTimeout(timer); hide(); await onUndo(); });
+}
+
 function abortChoiceDialog() {
   return new Promise(resolve => {
     const modal = document.getElementById('abort-choice-modal');
@@ -61,7 +105,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.3.2';
+const APP_VERSION = '4.3.3';
 
 const App = (() => {
   let charts = {};
@@ -131,10 +175,13 @@ const App = (() => {
         const choice = await abortChoiceDialog();
         if (choice === 'save') {
           await Workout.pauseSession();
+          showToast('Séance en pause : reprends-la depuis Séances ou Historique', 3200);
           if (document.querySelector('#screen-history.active')) renderHistory();
+          if (document.querySelector('#screen-sessions.active')) renderSessions();
         } else if (choice === 'discard') {
           await Workout.abortSession();
           if (document.querySelector('#screen-history.active')) renderHistory();
+          if (document.querySelector('#screen-sessions.active')) renderSessions();
         }
       } else {
         document.getElementById('workout-modal').classList.remove('open');
@@ -226,6 +273,22 @@ const App = (() => {
         <button class="btn btn-small btn-warning" id="backup-now">Sauvegarder</button>
       </div>` : ''}
     `;
+
+    const paused = (await DB.getAll('workouts')).filter(w => !w.finished)
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    for (const pw of paused) {
+      html += `
+      <article class="card hist-pending resume-banner">
+        <div class="hist-pending-main">
+          <span class="tag tag-warning">En pause</span>
+          <h3>${escapeHtml(pw.sessionName || pw.sessionId)}</h3>
+          <p class="small muted">commencée ${timeAgo(pw.date).toLowerCase()}</p>
+        </div>
+        <div class="hist-pending-actions">
+          <button class="btn btn-primary btn-small" data-resume="${pw.id}">Reprendre</button>
+        </div>
+      </article>`;
+    }
 
     let sectionShown = null;
     for (const [sid, session] of entries) {
@@ -334,6 +397,7 @@ const App = (() => {
         renderSessions();
       }
     }));
+    root.querySelectorAll('[data-resume]').forEach(b => b.addEventListener('click', () => Workout.resumeSession(parseInt(b.dataset.resume, 10))));
     document.getElementById('create-session-btn').addEventListener('click', () => Editor.open(null, { onDone: renderSessions }));
     document.getElementById('import-session').addEventListener('change', importSession);
     const backupNow = document.getElementById('backup-now');
@@ -1506,7 +1570,17 @@ const App = (() => {
 
   function registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./service-worker.js').catch(err => console.warn('SW non enregistré', err));
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // Nouvelle version installée : on recharge pour ne pas faire tourner
+        // l'ancien code avec les nouveaux fichiers. Jamais en pleine séance.
+        if (!hadController || reloading) return;
+        if (document.getElementById('workout-modal').classList.contains('open')) return;
+        reloading = true;
+        location.reload();
+      });
+      navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' }).catch(err => console.warn('SW non enregistré', err));
     }
   }
 

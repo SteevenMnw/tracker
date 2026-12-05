@@ -1888,3 +1888,46 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .sheet, .picker-dialog { max-height: calc(100vh - env(safe-area-inset-top) - 16px); max-height: calc(100dvh - env(safe-area-inset-top) - 16px); }
 label.ed-note { display: flex; flex-direction: column; gap: 4px; padding: 0; margin-top: 10px; font-size: 11px; color: var(--text-muted); }
 label.ed-note input { width: 100%; padding: 9px 10px; font-size: 14px; }
+
+.set-tools { display: flex; gap: 8px; margin-top: 8px; }
+.set-tools .add-set { margin-top: 0; flex: 1; }
+.set-tools .remove-set { flex: 0 0 auto; padding-inline: 14px; }
+.set-tools .remove-set[hidden] { display: none; }
+.set-tools .add-set, .set-tools .remove-set { width: auto; flex: 1 1 0; min-width: 0; white-space: nowrap; padding-inline: 8px; }
+
+/* Toast avec action */
+.toast.toast-undo { display: flex; align-items: center; gap: 14px; padding-right: 8px; pointer-events: auto; z-index: 1000; }
+.toast-undo button { border: 0; background: transparent; color: var(--accent); font: 700 14px Inter, sans-serif; padding: 8px 10px; cursor: pointer; }
+.resume-banner { margin-bottom: 14px; }
+.toast.toast-undo { background: #22252D; color: #F2F3F5; border: 1px solid #3A3F4B; white-space: nowrap; width: max-content; max-width: calc(100vw - 32px); font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.toast.toast-undo span { overflow: hidden; text-overflow: ellipsis; }
+.toast-undo button { color: #FF7A50; }
+
+/* Fiche muscles : la ligne touchée se situe sur le personnage */
+.muscles-sheet .gauge-row[data-m] { cursor: pointer; border-radius: 12px; margin-inline: -6px; padding: 6px; -webkit-tap-highlight-color: transparent; }
+.muscles-sheet .gauge-row[data-m]:active { background: var(--bg-sunken); }
+.muscles-sheet.has-sel .body-svg .mu:not(.sel) { opacity: .28; transition: opacity .2s; }
+.body-svg .mu { transition: fill .2s, opacity .2s; }
+.muscles-sheet .body-svg .mu.sel { stroke: var(--text); stroke-width: 1.8; animation: muPulse 1.1s ease-in-out 2; }
+@keyframes muPulse { 50% { opacity: .45; } }
+
+/* Échelle d'intensité v4.3.3 : chaque niveau change de teinte ET de clarté,
+   pour distinguer à l'œil nu Fort (70 %) de Maximal (100 %). */
+:root[data-theme="dark"] {
+  --heat-1: #FFE45C; --heat-2: #FFB000; --heat-3: #FF7A00; --heat-4: #F2421B; --heat-5: #D0102C; --heat-6: #8E0B3E;
+}
+:root[data-theme="light"] {
+  --heat-1: #FFD83A; --heat-2: #FFA600; --heat-3: #FA6E00; --heat-4: #E43A17; --heat-5: #BE0E28; --heat-6: #7A0A36;
+}
+@media (color-gamut: p3) {
+  @supports (color: color(display-p3 1 0 0)) {
+    :root[data-theme="dark"] {
+      --heat-1: color(display-p3 1 0.9 0.32); --heat-2: color(display-p3 1 0.69 0); --heat-3: color(display-p3 1 0.47 0);
+      --heat-4: color(display-p3 0.95 0.26 0.07); --heat-5: color(display-p3 0.8 0.03 0.16); --heat-6: color(display-p3 0.55 0.02 0.25);
+    }
+    :root[data-theme="light"] {
+      --heat-1: color(display-p3 1 0.85 0.2); --heat-2: color(display-p3 1 0.65 0); --heat-3: color(display-p3 0.98 0.43 0);
+      --heat-4: color(display-p3 0.89 0.23 0.06); --heat-5: color(display-p3 0.74 0.04 0.15); --heat-6: color(display-p3 0.47 0.02 0.21);
+    }
+  }
+}

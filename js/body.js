@@ -127,9 +127,9 @@ const Body = (() => {
           <div class="figure-box">${svg('front', act)}</div>
           <div class="figure-box">${svg('back', act)}</div>
         </div>
-        <p class="tap-hint small muted" aria-live="polite">Touche un muscle pour voir son nom.</p>
+        <p class="tap-hint small muted" aria-live="polite">Touche un muscle ou une ligne pour le situer.</p>
         <div class="gauges">${rows.map(r => `
-          <div class="gauge-row" data-m="${r.key}">
+          <div class="gauge-row" data-m="${r.key}" role="button" tabindex="0" aria-label="Situer ${esc(r.name)} sur le personnage">
             <span class="gauge-name">${r.name}<small>${Activation.LEVEL_NAMES[r.level - 1]}</small></span>
             ${meter(r.pct, r.level)}
             <span class="gauge-pct">${r.pct} %</span>
@@ -141,14 +141,30 @@ const Body = (() => {
     requestAnimationFrame(() => overlay.classList.add('open'));
     const close = () => { overlay.classList.remove('open'); setTimeout(() => overlay.remove(), 250); };
     const hint = overlay.querySelector('.tap-hint');
+    const sheet = overlay.querySelector('.sheet');
+    let selected = null;
+    // Met en évidence un muscle à la fois sur le personnage et dans la liste
+    const select = (k, fromList) => {
+      if (selected === k) k = null; // second appui = désélection
+      selected = k;
+      sheet.classList.toggle('has-sel', !!k);
+      overlay.querySelectorAll('.gauge-row').forEach(r => r.classList.toggle('hl', r.dataset.m === k));
+      overlay.querySelectorAll('path.mu').forEach(x => x.classList.toggle('sel', x.dataset.m === k));
+      if (!k) { hint.textContent = 'Touche un muscle ou une ligne pour le situer.'; return; }
+      const v = act[k] || 0;
+      hint.innerHTML = `<strong>${Activation.NAMES[k] || k}</strong> · ${v ? v + ' % · ' + Activation.levelName(v) : 'non sollicité'}`;
+      if (fromList) sheet.scrollTo({ top: 0, behavior: 'smooth' }); // remonte voir le personnage
+    };
     overlay.addEventListener('click', e => {
       if (e.target === overlay || e.target.closest('[data-close]')) return close();
       const p = e.target.closest('path.mu');
-      if (!p) return;
-      const k = p.dataset.m, v = act[k] || 0;
-      hint.innerHTML = `<strong>${Activation.NAMES[k] || k}</strong> · ${v ? v + ' % · ' + Activation.levelName(v) : 'non sollicité'}`;
-      overlay.querySelectorAll('.gauge-row').forEach(r => r.classList.toggle('hl', r.dataset.m === k));
-      overlay.querySelectorAll(`path.mu`).forEach(x => x.classList.toggle('sel', x.dataset.m === k));
+      if (p) return select(p.dataset.m, false);
+      const row = e.target.closest('.gauge-row[data-m]');
+      if (row) select(row.dataset.m, true);
+    });
+    overlay.addEventListener('keydown', e => {
+      const row = e.target.closest && e.target.closest('.gauge-row[data-m]');
+      if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(row.dataset.m, true); }
     });
   }
 
