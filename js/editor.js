@@ -171,6 +171,7 @@ const Editor = (() => {
       repsMin: prev.repsMin ?? 8,
       repsMax: prev.repsMax ?? 12,
       rest: prev.rest ?? 120,
+      ...(prev.warmupRest != null ? { warmupRest: prev.warmupRest } : {}),
       muscles: ex.muscles || prev.muscles || [],
       note: prev.note || '',
       isCompound: !!(ex.isCompound ?? prev.isCompound),
@@ -197,7 +198,7 @@ const Editor = (() => {
       const b = before.exercises.find(e => e.id === a.id);
       if (!b) continue;
       const fields = {};
-      for (const k of ['sets', 'repsMin', 'repsMax', 'rest', 'note']) {
+      for (const k of ['sets', 'repsMin', 'repsMax', 'rest', 'warmupRest', 'note']) {
         if ((b[k] ?? null) !== (a[k] ?? null)) fields[k] = { from: b[k] ?? null, to: a[k] ?? null };
       }
       const ba = JSON.stringify(b.alternatives || []), aa = JSON.stringify(a.alternatives || []);
@@ -268,6 +269,7 @@ const Editor = (() => {
             <label>Reps min<input type="number" inputmode="numeric" min="1" data-f="repsMin" data-i="${i}" value="${ex.repsMin}"></label>
             <label>Reps max<input type="number" inputmode="numeric" min="1" data-f="repsMax" data-i="${i}" value="${ex.repsMax}"></label>
             <label>Repos (s)<input type="number" inputmode="numeric" min="0" step="15" data-f="rest" data-i="${i}" value="${ex.rest}"></label>
+            <label>Repos échauff. (s)<input type="number" inputmode="numeric" min="0" step="15" data-f="warmupRest" data-i="${i}" value="${ex.warmupRest ?? ''}" placeholder="${ex.rest} (idem)"></label>
           </div>
           <label class="ed-note">Note<input type="text" data-f="note" data-i="${i}" value="${clean(ex.note)}" placeholder="Consigne, prise, réglage machine…"></label>
           <div class="ed-alts">
@@ -320,6 +322,15 @@ const Editor = (() => {
       } else if (t.dataset.f) {
         const ex = state.exercises[+t.dataset.i];
         const n = parseInt(t.value, 10) || 0;
+        // Repos d'échauffement vide = même repos que les séries
+        if (t.dataset.f === 'warmupRest') {
+          if (t.value === '') delete ex.warmupRest; else ex.warmupRest = n;
+          return;
+        }
+        if (t.dataset.f === 'rest') {
+          const w = overlay.querySelector(`[data-f="warmupRest"][data-i="${t.dataset.i}"]`);
+          if (w) w.placeholder = `${n} (idem)`;
+        }
         ex[t.dataset.f] = t.dataset.f === 'note' ? t.value : (t.dataset.f === 'sets' ? Math.max(1, n) : n);
       }
     });

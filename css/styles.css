@@ -1995,3 +1995,8 @@ html, body { overflow-x: clip; }
 .dset.warm { background: transparent; border: 1px dashed var(--border); }
 .dset.warm .set-num { font-size: 12px; }
 .dset.warm .dset-val b { color: var(--text-muted); }
+
+/* v4.5.3 : 5 champs (dont repos d'échauffement) sur 2 lignes */
+.ed-grid { grid-template-columns: repeat(3, 1fr); }
+.ed-grid label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-grid input::placeholder { font-size: 13px; }

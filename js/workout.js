@@ -648,7 +648,8 @@ const Workout = (() => {
     return { exerciseId: exId, lastDate: list[0].date, lastSets: [...byIndex.values()].sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0)) };
   }
 
-  const WARMUP_REST = 60; // repos après une série d'échauffement (s)
+  // Repos après un échauffement : celui réglé pour l'échauffement, sinon le même que les séries
+  const warmupRestOf = ex => (Number.isFinite(ex.warmupRest) && ex.warmupRest >= 0) ? ex.warmupRest : (ex.rest || 90);
 
   // Échauffements faits la dernière fois sur cet exercice
   async function priorWarmups(exId) {
@@ -809,7 +810,7 @@ const Workout = (() => {
         current.warmups.push(wrec);
         setDone(true);
         await persistWorkoutState();
-        startTimer(WARMUP_REST);
+        if (warmupRestOf(ex) > 0) startTimer(warmupRestOf(ex));
       }
       r.querySelector('.row-del').addEventListener('click', async () => {
         const removed = wrec;
