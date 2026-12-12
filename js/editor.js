@@ -53,7 +53,7 @@ const Editor = (() => {
           </div>
           <input type="search" class="picker-search" placeholder="Rechercher un exercice…" aria-label="Rechercher">
           <div class="gym-filter" role="group" aria-label="Salle de sport">
-            <button type="button" data-gym="all">Toutes les salles</button>
+            <button type="button" data-gym="all">Toutes</button>
             ${Object.entries(Exercises.GYMS).map(([k, v]) => `<button type="button" data-gym="${k}">${v}</button>`).join('')}
           </div>
           <div class="picker-list"></div>
@@ -71,6 +71,7 @@ const Editor = (() => {
         <button type="button" class="picker-item" data-id="${ex.id}">
           <span class="picker-item-name">${ex.name}</span>
           <span class="picker-item-muscles">${(ex.muscles || []).slice(0, 3).map(label).join(' · ')}${ex.equipment ? ' · ' + (EQUIP_LABELS[ex.equipment] || '') : ''}</span>
+          ${ex.aliases && ex.aliases.length ? `<span class="picker-item-alias">Aussi : ${ex.aliases.slice(0, 3).join(' · ')}</span>` : ''}
           <span class="gym-chips">${Exercises.gymChips(ex)}</span>
         </button>`;
       const inGym = e => gym === 'all' || Exercises.gymAvail(e, gym) !== 0;
@@ -85,7 +86,7 @@ const Editor = (() => {
 
       function render(filter = '') {
         const q = filter.trim().toLowerCase();
-        const visible = allExercises.filter(e => !exclude.includes(e.id) && inGym(e) && e.name.toLowerCase().includes(q));
+        const visible = allExercises.filter(e => !exclude.includes(e.id) && inGym(e) && Exercises.matchesSearch(e, q));
         let html = '';
         if (!q && suggestions.length) {
           const sug = suggestions.filter(s => !exclude.includes(s.id));

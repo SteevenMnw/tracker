@@ -135,7 +135,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.5.3';
+const APP_VERSION = '4.6';
 
 const App = (() => {
   let charts = {};

@@ -11,7 +11,7 @@ const EXERCISE_CATALOG = [
   { id: 'flat_db_press', name: 'Développé couché haltères', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'dumbbell' },
   { id: 'cable_fly', name: 'Écartés poulie (low-to-high)', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'cable' },
   { id: 'cable_fly_high', name: 'Écartés poulie haute (high-to-low)', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'cable' },
-  { id: 'pec_deck', name: 'Pec deck (machine)', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'machine' },
+  { id: 'pec_deck', name: 'Pec deck / Butterfly (machine)', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'machine' },
   { id: 'dips_weighted', name: 'Dips lestés', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'bodyweight' },
   { id: 'dips_bodyweight', name: 'Dips au poids du corps', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'bodyweight' },
   { id: 'pushups', name: 'Pompes', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'bodyweight' },
@@ -25,6 +25,8 @@ const EXERCISE_CATALOG = [
   { id: 'smith_incline', name: 'Développé incliné Smith machine', muscles: ['pectorals', 'front_delts', 'triceps'], isCompound: true, category: 'Pectoraux', equipment: 'machine' },
   { id: 'cable_fly_mid', name: 'Écartés poulie à mi-hauteur', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'cable' },
   { id: 'db_fly', name: 'Écartés haltères', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'dumbbell' },
+  { id: 'pec_deck_rear_combo', name: 'Pec fly / Rear delt (machine 2 en 1)', muscles: ['pectorals'], isCompound: false, category: 'Pectoraux', equipment: 'machine' },
+  { id: 'vertical_chest_press_converging', name: 'Chest press convergent (machine)', muscles: ['pectorals', 'triceps', 'front_delts'], isCompound: true, category: 'Pectoraux', equipment: 'machine', gyms: { bf: 1 } },
 
   // === DOS ===
   { id: 'barbell_row', name: 'Rowing barre buste penché', muscles: ['mid_back', 'lats', 'rear_delts', 'biceps'], isCompound: true, category: 'Dos', equipment: 'barbell' },
@@ -53,6 +55,7 @@ const EXERCISE_CATALOG = [
   { id: 'pullover_machine', name: 'Pullover (machine)', muscles: ['lats'], isCompound: false, category: 'Dos', equipment: 'machine', gyms: { bf: 0 } },
   { id: 'back_extension_machine', name: 'Extension lombaire (machine)', muscles: ['lower_back', 'glutes'], isCompound: false, category: 'Dos', equipment: 'machine' },
   { id: 'smith_shrug', name: 'Shrugs Smith machine', muscles: ['traps'], isCompound: false, category: 'Dos', equipment: 'machine' },
+  { id: 'upper_back_machine', name: 'Upper back (machine, prise large)', muscles: ['mid_back', 'rear_delts', 'lats', 'traps'], isCompound: true, category: 'Dos', equipment: 'machine', gyms: { bf: 1 } },
 
   // === ÉPAULES ===
   { id: 'db_ohp_seated', name: 'Développé militaire haltères assis', muscles: ['front_delts', 'side_delts', 'triceps'], isCompound: true, category: 'Épaules', equipment: 'dumbbell' },
@@ -144,6 +147,7 @@ const EXERCISE_CATALOG = [
   { id: 'glute_kickback_machine', name: 'Kickback fessier (machine)', muscles: ['glutes', 'hamstrings'], isCompound: false, category: 'Fessiers', perSide: true, equipment: 'machine', gyms: { bf: 1 } },
   { id: 'smith_hip_thrust', name: 'Hip thrust Smith machine', muscles: ['glutes', 'hamstrings'], isCompound: true, category: 'Fessiers', equipment: 'machine' },
   { id: 'cable_abduction', name: 'Abduction hanche poulie', muscles: ['glutes'], isCompound: false, category: 'Fessiers', perSide: true, equipment: 'cable' },
+  { id: 'multi_hip', name: 'Multi hip (machine)', muscles: ['glutes'], isCompound: false, category: 'Fessiers', equipment: 'machine', gyms: { bf: 1 } },
 
   // === MOLLETS ===
   { id: 'standing_calf', name: 'Élévation mollets debout machine', muscles: ['calves'], isCompound: false, category: 'Mollets', equipment: 'machine', gyms: { bf: 1 } },
@@ -183,6 +187,48 @@ const EXERCISE_CATALOG = [
 const CATALOG_MAP = {};
 EXERCISE_CATALOG.forEach(ex => { CATALOG_MAP[ex.id] = ex; });
 
+// Noms qu'on lit sur les machines (marques) : trouvés par la recherche
+const ALIASES = {
+  pec_deck: ["Pectoral (Technogym)", "Butterfly", "Pec fly", "Écarté machine"],
+  machine_chest_press: ["Chest press (Technogym, Matrix)", "Presse pectorale"],
+  reverse_pec_deck: ["Rear delt (Technogym, Matrix)", "Butterfly inversé", "Oiseau machine"],
+  machine_shoulder_press: ["Shoulder press (Technogym, Matrix)", "Presse épaules"],
+  machine_lateral_raise: ["Lateral raise (Technogym, Matrix)", "Delts machine"],
+  lat_pulldown: ["Lat machine (Technogym)", "Lat pulldown (Matrix)", "Tirage vertical", "Tirage nuque"],
+  neutral_pulldown: ["Tirage vertical prise neutre", "Prise Nebula"],
+  seated_row_machine: ["Low row (Technogym)", "Seated row (Matrix)", "Rowing machine"],
+  cable_row: ["Tirage horizontal", "Low row poulie", "Poignée triangle"],
+  assisted_pullup: ["Vertical traction (Technogym)", "Assisted chin/dip (Matrix)", "Gravitron"],
+  dips_assisted: ["Vertical traction (Technogym)", "Assisted chin/dip (Matrix)", "Gravitron"],
+  seated_dip_machine: ["Dip machine", "Triceps press (Matrix)", "Seated dip"],
+  machine_curl: ["Arm curl (Technogym)", "Biceps curl (Matrix)"],
+  machine_triceps: ["Arm extension (Technogym)", "Triceps extension (Matrix)"],
+  leg_press: ["Leg press", "Presse à cuisses", "Presse inclinée 45°"],
+  horizontal_leg_press: ["Leg press (Technogym, Matrix)", "Presse assise"],
+  leg_extension: ["Leg extension (Technogym, Matrix)", "Quadriceps machine"],
+  seated_leg_curl: ["Leg curl (Technogym)", "Seated leg curl (Matrix)", "Ischios assis"],
+  lying_leg_curl: ["Prone leg curl (Matrix)", "Leg curl allongé"],
+  hip_abduction: ["Abductor (Technogym, Matrix)", "Abducteurs"],
+  hip_adduction: ["Adductor (Technogym, Matrix)", "Adducteurs"],
+  glute_kickback_machine: ["Glute (Technogym, Matrix)", "Multi hip"],
+  crunch_machine: ["Abdominal crunch (Technogym, Matrix)", "Total abdominal"],
+  back_extension_machine: ["Lower back (Technogym)", "Back extension (Matrix)", "Lombaires machine"],
+  rotary_torso: ["Rotary torso (Technogym)", "Rotation buste"],
+  hack_squat: ["Linear hack squat", "Hack squat"],
+  tbar_row: ["T-bar", "Rowing T"],
+  standing_calf: ["Calf raise (Matrix)", "Mollets debout"],
+  seated_calf: ["Seated calf", "Mollets assis"],
+  calf_press: ["Leg press mollets", "Mollets presse"],
+  smith_squat: ["Multipower", "Cadre guidé"],
+  face_pull: ["Tirage visage"],
+  iso_low_row: ["Low row Hammer", "Low row unilatéral"],
+  upper_back_machine: ["Upper back (Technogym)", "Rowing prise large machine"],
+  pec_deck_rear_combo: ["Pec fly rear delt (Matrix)", "Butterfly réversible"],
+  vertical_chest_press_converging: ["Converging chest press", "Chest press Pure Strength"],
+  multi_hip: ["Multi hip (Technogym)", "Hanche multidirection"],
+};
+for (const [id, list] of Object.entries(ALIASES)) if (CATALOG_MAP[id]) CATALOG_MAP[id].aliases = list;
+
 // Catégories ordonnées
 const CATEGORIES = [
   'Pectoraux', 'Dos', 'Épaules', 'Biceps', 'Triceps',
@@ -208,6 +254,14 @@ function gymChips(ex) {
     if (a === 1) return `<span class="gym-chip gym-${k} partial" title="Selon le club">${label} ?</span>`;
     return '';
   }).join('');
+}
+
+// « Écarté » = « ecarte » : recherche insensible aux accents et majuscules
+const normalize = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function matchesSearch(ex, q) {
+  const n = normalize(q).trim();
+  if (!n) return true;
+  return [ex.name, ...(ex.aliases || [])].some(x => normalize(x).includes(n));
 }
 
 function getCatalogExercise(id) {
@@ -305,6 +359,7 @@ window.Exercises = {
   GYMS,
   gymAvail,
   gymChips,
+  matchesSearch,
   addCustomExercise,
   buildAnatomySvg,
   buildYouTubeUrl,

@@ -2000,3 +2000,8 @@ html, body { overflow-x: clip; }
 .ed-grid { grid-template-columns: repeat(3, 1fr); }
 .ed-grid label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ed-grid input::placeholder { font-size: 13px; }
+
+/* v4.6 : autres noms des machines */
+.picker-item-alias { font-size: 11.5px; color: var(--text-muted); opacity: .8; font-style: italic; }
+.picker-dialog .gym-filter { padding: 0 16px; flex-wrap: nowrap; }
+.picker-dialog .gym-filter button { flex: 1 1 0; min-width: 0; padding-inline: 6px; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
