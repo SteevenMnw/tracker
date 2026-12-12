@@ -835,62 +835,57 @@ const Workout = (() => {
     return card;
   }
 
-  // Double progression basée sur TOUTES les séries de la dernière séance :
-  // on n'augmente la charge que si toutes les séries prévues ont été faites
-  // à la charge de travail ET au haut de la fourchette de reps.
-  // Charge de travail = la plus lourde utilisée (une série allégée en fin
-  // d'exercice ne fait donc plus monter la suggestion).
+  // Double progression, série par série.
+  // - Charge de travail W = la plus lourde de la dernière fois. Les séries plus
+  //   légères AVANT la première à W sont une montée en charge (ignorées) ;
+  //   celles APRÈS sont des séries allégées.
+  // - On monte la charge quand toutes les séries prévues ont été faites à W
+  //   au haut de la fourchette. Sinon : objectif concret par série (+1 rep
+  //   sur chaque série sous le haut de la fourchette).
+  // - Jamais de reproche sur le nombre de séries : l'objectif couvre
+  //   simplement toutes les séries prévues aujourd'hui.
   function computeSuggestion(ex, lastSession) {
     if (!lastSession || !lastSession.lastSets || !lastSession.lastSets.length) return null;
-    // Seules les N premières séries comptent si la séance prévoit moins de
-    // séries qu'avant (ex. 4 → 3)
-    const sets = lastSession.lastSets.slice().sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0)).slice(0, Math.max(ex.sets || 1, 1));
-    const unit = ex.isTime ? 's' : ' reps';
-    const repsList = sets.map(s => s.reps).join('/');
-    const W = Math.max(...sets.map(s => s.weight || 0));
+    const all = lastSession.lastSets.slice().sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0));
+    const N = Math.max(ex.sets || 1, 1);
+    const unit = ex.isTime ? ' s' : '';
     const fmt = n => String(n).replace('.', ',');
+    const W = Math.max(...all.map(s => s.weight || 0));
+    const firstW = all.findIndex(s => (s.weight || 0) >= W);
+    const work = all.slice(firstW);                       // sans la montée en charge
+    const atW = work.filter(s => (s.weight || 0) >= W).slice(0, N);
+    const backoff = work.filter(s => (s.weight || 0) < W);
+    const lastReps = all.map(s => s.reps).join('/');
+    const max = ex.repsMax || 12, min = ex.repsMin || 1;
+    const kg = W > 0 ? `${fmt(W)} kg × ` : '';
 
-    if (sets.length < ex.sets) {
-      return `Dernière fois : ${sets.length}/${ex.sets} séries. Fais les ${ex.sets} séries à <strong>${fmt(W)} kg</strong> avant de monter.`;
+    // Première série de travail sous le bas de la fourchette : trop lourd
+    if (W > 0 && atW[0] && atW[0].reps < min && atW.every(s => s.reps < min)) {
+      const cat = Exercises.getCatalogExercise(ex.id);
+      const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[cat?.equipment || 'barbell'] || 2.5;
+      const down = Math.floor((W * 0.9) / minInc) * minInc;
+      return `Dernière fois ${lastReps}${unit}, sous ta cible de ${min}. Charge trop lourde : essaie <strong>${fmt(down)} kg</strong> et vise ${N} × ${min}+.`;
     }
 
-    // Exercice au poids du corps / gainage : on progresse en reps (ou secondes)
-    if (W === 0) {
-      const allMax = sets.every(s => s.reps >= ex.repsMax);
-      return allMax
-        ? `Toutes les séries à ${ex.repsMax}${unit} (${repsList}) → ajoute du lest ou une variante plus dure.`
-        : `Dernière fois : ${repsList}. Vise +1${ex.isTime ? '-5 s' : ' rep'} par série, jusqu'à ${ex.repsMax}${unit}.`;
-    }
-
-    const atW = sets.filter(s => (s.weight || 0) >= W);
-    const lighter = sets.filter(s => (s.weight || 0) < W);
-    const allAtMax = lighter.length === 0 && atW.every(s => s.reps >= ex.repsMax);
-    const cat = Exercises.getCatalogExercise(ex.id);
-    const equip = cat?.equipment || 'barbell';
-    const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[equip] || 2.5;
-
-    if (allAtMax) {
-      // ~2,5 % de la charge, jamais moins que le plus petit cran du matériel
+    // Toutes les séries prévues faites à W au haut de la fourchette → on monte
+    if (atW.length >= N && atW.every(s => s.reps >= max)) {
+      if (W === 0) return `${N} × ${max}${unit} au poids du corps validé (${lastReps}) → ajoute du lest ou passe à une variante plus dure.`;
+      const cat = Exercises.getCatalogExercise(ex.id);
+      const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[cat?.equipment || 'barbell'] || 2.5;
       const inc = Math.max(minInc, Math.round(W * 0.025 / minInc) * minInc);
       const next = Math.round((W + inc) * 4) / 4;
-      return `${sets.length} séries à ${fmt(W)} kg × ${ex.repsMax} validées → essaie <strong>${fmt(next)} kg</strong> (+${fmt(inc)}) et vise ${ex.repsMin}+${unit}.`;
+      return `${N} × ${max}${unit} à ${fmt(W)} kg validé → monte à <strong>${fmt(next)} kg</strong> (+${fmt(inc)}) et vise ${N} × ${min}+${unit}.`;
     }
 
-    if (lighter.length) {
-      const which = lighter.map(s => `série ${(s.setIndex ?? 0) + 1} à ${fmt(s.weight)} kg`).join(', ');
-      return `Tu as allégé (${which}). Reste à <strong>${fmt(W)} kg</strong> sur toutes les séries et vise ${ex.repsMax}${unit} partout avant d'augmenter.`;
+    // Objectif par série : +1 sur chaque série sous le haut de la fourchette
+    const base = atW.length ? atW : work;
+    const targets = [];
+    for (let k = 0; k < N; k++) {
+      const ref = base[k] || base[base.length - 1];
+      targets.push(Math.min(max, (ref ? ref.reps : min) + 1));
     }
-
-    const first = atW[0];
-    if (first && first.reps < ex.repsMin) {
-      // -10 % arrondi au cran inférieur du matériel
-      const down = Math.floor((W * 0.9) / minInc) * minInc;
-      return `Première série à ${first.reps}${unit}, sous la cible (${ex.repsMin}). Charge trop lourde : essaie <strong>${fmt(down)} kg</strong>.`;
-    }
-
-    const total = atW.reduce((a, s) => a + s.reps, 0);
-    const goal = ex.repsMax * ex.sets;
-    return `Reste à <strong>${fmt(W)} kg</strong> (dernière fois ${repsList}, ${total}/${goal}${unit}). Vise +1 rep sur une ou plusieurs séries.`;
+    const note = backoff.length ? ` Garde ${fmt(W)} kg sur toutes les séries.` : '';
+    return `Objectif : <strong>${kg}${targets.join(' / ')}${unit}</strong> (dernière fois ${lastReps}).${note} À ${max} partout, la charge montera.`;
   }
 
   const fmtN = n => String(n).replace('.', ',');
