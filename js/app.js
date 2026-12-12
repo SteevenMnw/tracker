@@ -135,7 +135,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.6';
+const APP_VERSION = '4.6.1';
 
 const App = (() => {
   let charts = {};
@@ -185,12 +185,7 @@ const App = (() => {
       document.getElementById('finish-modal').classList.remove('open');
       document.getElementById('finish-note').value = '';
       switchTab('history');
-      // Proposer une sauvegarde juste après la séance (le clic sert de geste
-      // utilisateur, requis par iOS pour ouvrir le menu de partage)
-      if (await confirmDialog('Séance enregistrée sur ce téléphone. Envoyer une sauvegarde maintenant (mail, Drive, frère…) ?',
-          { title: 'Sauvegarder ?', confirmLabel: 'Sauvegarder', danger: false })) {
-        await shareBackup();
-      }
+      showToast('Séance enregistrée');
     });
     document.getElementById('finish-cancel').addEventListener('click', () => {
       document.getElementById('finish-modal').classList.remove('open');
