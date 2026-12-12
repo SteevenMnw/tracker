@@ -2025,3 +2025,49 @@ html, body { overflow-x: clip; }
 .profile-summary dt { color: var(--text-muted); }
 .profile-summary dd { margin: 0; font-weight: 600; }
 .hint-sub { display: block; margin-top: 6px; font-size: 12.5px; color: var(--text-muted); }
+
+/* v4.8 : statistiques */
+.stats-top { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 6px 0 10px; margin-bottom: 4px; display: flex; flex-direction: column; gap: 8px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 14px; }
+.seg button { border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 13.5px; font-weight: 650; padding: 9px 4px; border-radius: 10px; cursor: pointer; white-space: nowrap; }
+.seg button.active { background: var(--bg-elev); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.seg-small button { font-size: 12px; padding: 7px 2px; }
+.metric-seg { margin: 10px 0 4px; }
+.period-chips { display: flex; gap: 6px; }
+.period-chips button { flex: 1; border: 1px solid var(--border); background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 650; padding: 6px 2px; border-radius: 20px; cursor: pointer; }
+.period-chips button.active { border-color: var(--accent); color: var(--accent); }
+.muscle-chips { margin-bottom: 10px; }
+.muscle-chips b { opacity: .6; font-weight: 700; margin-left: 2px; }
+.stat-search { width: 100%; margin-bottom: 10px; }
+.stat-list { display: flex; flex-direction: column; gap: 6px; }
+.stat-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 11px 12px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--bg-sunken); color: var(--text); font: inherit; cursor: pointer; }
+.stat-row.active { border-color: var(--accent); }
+.stat-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.stat-row-name { font-weight: 650; font-size: 14.5px; }
+.stat-row-sub { font-size: 12px; color: var(--text-muted); }
+.stat-row-trend { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; white-space: nowrap; }
+.stat-row-trend small { font-size: 11px; color: var(--text-muted); }
+.delta { font-weight: 700; }
+.delta.up { color: #2dd47a; }
+.delta.down { color: var(--danger); }
+.delta.flat { color: var(--text-muted); }
+.tag-stale { color: var(--warning, #ffb020); font-weight: 600; }
+.stat-detail { scroll-margin-top: 110px; }
+.stat-detail-name { margin: 2px 0 0; font-size: 19px; }
+.stat-summary { margin: 8px 0 4px; font-size: 14px; color: var(--text-muted); }
+.stat-summary strong { font-size: 20px; color: var(--text); margin-right: 2px; }
+.stat-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin: 12px 0 6px; }
+.stat-facts > div { background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 12px; padding: 9px 10px; display: flex; flex-direction: column; gap: 1px; }
+.stat-facts span { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+.stat-facts b { font-size: 15px; }
+.stat-facts small { font-size: 11px; color: var(--text-muted); }
+.stat-last { display: flex; flex-direction: column; }
+.stat-last-row { display: grid; grid-template-columns: 58px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.stat-last-date { color: var(--text-muted); }
+.stat-last-sets { font-variant-numeric: tabular-nums; }
+.stat-search { padding: 11px 14px; border-radius: 12px; margin: 10px 0 0; }
+.stat-picker .section-label { margin: 2px 0 8px; }
+.stat-picker .muscle-chips { margin-bottom: 12px; }
+.stat-picker, .stat-detail { scroll-margin-top: 110px; }
+.ex-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ex-chips .exercise-toggle { white-space: normal; text-align: left; }
