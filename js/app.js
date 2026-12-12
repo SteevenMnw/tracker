@@ -135,7 +135,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.5.1';
+const APP_VERSION = '4.5.2';
 
 const App = (() => {
   let charts = {};
@@ -707,6 +707,7 @@ const App = (() => {
       const planned = (workout.performedOrder || []).concat((workout.exercises || []).map(e => e.id));
       for (const id of planned) if (!seen.includes(id) && sets.some(s => s.exerciseId === id)) seen.push(id);
       for (const s of sets.slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''))) if (!seen.includes(s.exerciseId)) seen.push(s.exerciseId);
+      for (const w of workout.warmups || []) if (!seen.includes(w.exerciseId)) seen.push(w.exerciseId);
       return seen;
     };
 
@@ -737,11 +738,12 @@ const App = (() => {
           ${editing ? `<p class="banner banner-info">${Icons.edit}<span>Mode modification : chaque changement est enregistré tout de suite.</span></p>` : ''}
           ${ids.map(id => {
             const list = sets.filter(s => s.exerciseId === id).sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0));
-            const name = list[0] ? list[0].exerciseName : id;
+            const warm = (workout.warmups || []).filter(w => w.exerciseId === id);
+            const cat = Exercises.getCatalogExercise(id);
+            const name = list[0] ? list[0].exerciseName : (warm[0] && warm[0].exerciseName) || (cat && cat.name) || id;
             const best = list.reduce((b, s) => (s.weight || 0) * (1 + (s.reps || 0) / 30) > ((b && (b.weight || 0) * (1 + (b.reps || 0) / 30)) || 0) ? s : b, null);
             const e1rm = best && best.weight ? Math.round(best.weight * (1 + best.reps / 30)) : null;
             const sw = swapOf[id];
-            const warm = (workout.warmups || []).filter(w => w.exerciseId === id);
             return `
               <section class="card detail-ex">
                 <div class="detail-ex-top">
@@ -752,7 +754,21 @@ const App = (() => {
                     ${best ? `<p class="small muted">Meilleure série ${fmt(best.weight)} kg × ${best.reps}${e1rm ? ` · 1RM estimé ${e1rm} kg` : ''}</p>` : ''}
                   </div>
                 </div>
-                ${warm.length ? `<p class="small muted warm-line">Échauffement : ${warm.map(w => `${fmt(w.weight)} × ${w.reps}`).join(' · ')}</p>` : ''}
+                ${warm.length ? `
+                <p class="detail-warm-title">Échauffement <span>· hors stats</span></p>
+                <div class="detail-sets detail-warm">
+                  ${warm.map((w, k) => `
+                    <div class="dset warm${editing ? ' editing' : ''}" data-warm-id="${w.id}">
+                      <span class="set-num">É${k + 1}</span>
+                      ${editing
+                        ? `<input type="number" class="edit-warm-weight" value="${w.weight}" step="0.25" inputmode="decimal" aria-label="Charge en kg, échauffement ${k + 1}">
+                           <span class="dset-x">×</span>
+                           <input type="number" class="edit-warm-reps" value="${w.reps}" inputmode="numeric" aria-label="Répétitions, échauffement ${k + 1}">
+                           <button type="button" class="icon-btn danger warm-del" aria-label="Supprimer l'échauffement ${k + 1}">${Icons.trash}</button>`
+                        : `<span class="dset-val"><b>${fmt(w.weight)}</b> kg</span><span class="dset-x">×</span><span class="dset-val"><b>${w.reps}</b> reps</span>`}
+                    </div>`).join('')}
+                </div>
+                ${list.length ? '<p class="detail-warm-title">Séries</p>' : ''}` : ''}
                 <div class="detail-sets">
                   ${list.map((s, k) => {
                     const lr = s.repsL != null && s.repsR != null;
@@ -795,6 +811,20 @@ const App = (() => {
 
     overlay.addEventListener('click', async e => {
       const b = e.target.closest('[data-act]');
+      const wdel = e.target.closest('.warm-del');
+      if (wdel) {
+        const wid = wdel.closest('.dset').dataset.warmId;
+        const fresh = await DB.get('workouts', workoutId);
+        const w = fresh && (fresh.warmups || []).find(x => x.id === wid);
+        if (!w || !await confirmDialog(`Échauffement ${fmt(w.weight)} kg × ${w.reps} de « ${w.exerciseName} ».`, { title: 'Supprimer cet échauffement ?' })) return;
+        fresh.warmups = fresh.warmups.filter(x => x.id !== wid);
+        await DB.put('workouts', fresh);
+        workout.warmups = fresh.warmups;
+        await DB.logEvent('past_warmup_deleted', { workoutId, warmup: w });
+        showToast('Enregistré');
+        draw();
+        return;
+      }
       const del = e.target.closest('.dset-del');
       const ddel = e.target.closest('.ddrop-del');
       if (ddel) {
@@ -837,6 +867,20 @@ const App = (() => {
 
     overlay.addEventListener('change', async e => {
       const input = e.target;
+      const wrow = input.closest('.dset.warm');
+      if (wrow) {
+        const fresh = await DB.get('workouts', workoutId);
+        const w = fresh && (fresh.warmups || []).find(x => x.id === wrow.dataset.warmId);
+        if (!w) return;
+        const before = { weight: w.weight, reps: w.reps };
+        if (input.classList.contains('edit-warm-weight')) w.weight = parseFloat(String(input.value).replace(',', '.')) || 0;
+        if (input.classList.contains('edit-warm-reps')) w.reps = parseInt(input.value, 10) || 0;
+        await DB.put('workouts', fresh);
+        workout.warmups = fresh.warmups;
+        await DB.logEvent('past_warmup_edited', { workoutId, warmupId: w.id, before, after: { weight: w.weight, reps: w.reps } });
+        showToast('Enregistré');
+        return;
+      }
       if (input.id === 'detail-note') {
         const fresh = await DB.get('workouts', workoutId);
         if (!fresh) return;
