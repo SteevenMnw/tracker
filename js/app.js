@@ -135,7 +135,7 @@ function showToast(message, duration = 2000) {
   }, duration);
 }
 
-const APP_VERSION = '4.6.2';
+const APP_VERSION = '4.7';
 
 const App = (() => {
   let charts = {};
@@ -151,6 +151,14 @@ const App = (() => {
     Activation.registerCustom(await DB.getAll('custom_exercises'));
     await renderSessions();
     registerServiceWorker();
+    // Première ouverture depuis la v4.7 : questionnaire de profil (« Plus tard »
+    // = redemandé à la prochaine ouverture)
+    try {
+      if (!(await Profile.get())) {
+        const p = await Profile.open();
+        if (p) showToast('Profil enregistré : conseils adaptés');
+      }
+    } catch (e) { console.error('Profil', e); }
     requestNotificationPermission();
     DB.requestPersistentStorage();
   }
@@ -1405,6 +1413,7 @@ const App = (() => {
     const myGym = await DB.getSetting('myGym', 'all');
     const warn10 = await DB.getSetting('soundWarn10', true);
     const lastBackupAt = await DB.getSetting('lastBackupAt', null);
+    const profile = await Profile.get();
     const hasPreImport = !!localStorage.getItem(PRE_IMPORT_KEY);
 
     root.innerHTML = `<h1 class="screen-title">Réglages</h1>
@@ -1414,6 +1423,12 @@ const App = (() => {
           <input type="checkbox" id="set-theme" ${theme === 'dark' ? 'checked' : ''}></label>
         <label class="toggle-row"><span>Unités : kg / cm</span>
           <input type="checkbox" id="set-units" ${units === 'metric' ? 'checked' : ''}></label>
+      </section>
+      <section class="card">
+        <h3>Mon profil</h3>
+        <p class="muted small">Tes réponses règlent les conseils de progression pendant la séance (paliers de charge, objectif de reps, prudence). Chaque téléphone a son propre profil.</p>
+        ${profile ? Profile.summaryHtml(profile) : '<p class="small"><strong>Pas encore rempli : conseils standards.</strong></p>'}
+        <button class="btn btn-secondary btn-block" id="set-profile">${profile ? 'Modifier mes réponses' : 'Répondre aux questions'}</button>
       </section>
       <section class="card">
         <h3>Ma salle</h3>
@@ -1469,6 +1484,10 @@ const App = (() => {
     });
     document.getElementById('set-sound').addEventListener('change', async e => { await DB.setSetting('soundEnabled', e.target.checked); });
     document.getElementById('set-vib').addEventListener('change', async e => { await DB.setSetting('vibrationEnabled', e.target.checked); });
+    document.getElementById('set-profile').addEventListener('click', async () => {
+      const p = await Profile.open({ initial: profile, canLater: !profile });
+      if (p) { showToast('Profil mis à jour'); renderSettings(); }
+    });
     document.getElementById('set-gym').addEventListener('click', async e => {
       const b = e.target.closest('[data-gym]');
       if (!b) return;

@@ -2,7 +2,7 @@
 // service-worker.js — Cache complet pour fonctionnement 100% offline
 // ============================================================================
 
-const CACHE_VERSION = 'tracker-v43';
+const CACHE_VERSION = 'tracker-v44';
 
 const ASSETS = [
   './',
@@ -15,6 +15,7 @@ const ASSETS = [
   './js/icons.js',
   './js/activation.js',
   './js/body.js',
+  './js/profile.js',
   './js/editor.js',
   './js/workout.js',
   './js/stats.js',

@@ -665,7 +665,7 @@ const Workout = (() => {
     const lastSession = await priorHistory(ex.id);
     const prevWarm = await priorWarmups(ex.id);
     const hasPrior = !!lastSession;
-    const suggestion = hasPrior ? computeSuggestion(ex, lastSession) : null;
+    const suggestion = hasPrior ? computeSuggestion(ex, lastSession, await Profile.getOrDefault()) : null;
     const levels = Activation.forExercise(ex);
     const repsTarget = ex.isTime ? `${ex.repsMin}-${ex.repsMax} s` : `${ex.repsMin}-${ex.repsMax}`;
     const swapped = ex.plannedId && ex.plannedId !== ex.id;
@@ -835,17 +835,20 @@ const Workout = (() => {
     return card;
   }
 
-  // Double progression, série par série.
-  // - Charge de travail W = la plus lourde de la dernière fois. Les séries plus
-  //   légères AVANT la première à W sont une montée en charge (ignorées) ;
-  //   celles APRÈS sont des séries allégées.
-  // - On monte la charge quand toutes les séries prévues ont été faites à W
-  //   au haut de la fourchette. Sinon : objectif concret par série (+1 rep
-  //   sur chaque série sous le haut de la fourchette).
-  // - Jamais de reproche sur le nombre de séries : l'objectif couvre
-  //   simplement toutes les séries prévues aujourd'hui.
-  function computeSuggestion(ex, lastSession) {
+  // Double progression, série par série, réglée sur le profil de la personne
+  // (Réglages → Mon profil) :
+  // - Charge de travail W = la plus lourde de la dernière fois. Les séries
+  //   plus légères AVANT la première à W = montée en charge (ignorées).
+  // - Charge montée quand toutes les séries prévues atteignent le haut de la
+  //   fourchette à W. Palier selon objectif, niveau, rythme, zones fragiles.
+  // - Sinon, objectif concret par série : prudent = +1 sur une seule série,
+  //   normal = +1 sur chaque série, ambitieux = jusqu'à +2.
+  // - Jamais de reproche sur le nombre de séries.
+  const PAIN_TXT = { elbows: 'coudes', shoulders: 'épaules', knees: 'genoux', back: 'bas du dos' };
+  function computeSuggestion(ex, lastSession, profile) {
     if (!lastSession || !lastSession.lastSets || !lastSession.lastSets.length) return null;
+    const P = profile || Profile.DEFAULTS;
+    const info = Profile.exerciseInfo(ex);
     const all = lastSession.lastSets.slice().sort((a, b) => (a.setIndex ?? 0) - (b.setIndex ?? 0));
     const N = Math.max(ex.sets || 1, 1);
     const unit = ex.isTime ? ' s' : '';
@@ -859,33 +862,67 @@ const Workout = (() => {
     const max = ex.repsMax || 12, min = ex.repsMin || 1;
     const kg = W > 0 ? `${fmt(W)} kg × ` : '';
 
-    // Première série de travail sous le bas de la fourchette : trop lourd
-    if (W > 0 && atW[0] && atW[0].reps < min && atW.every(s => s.reps < min)) {
-      const cat = Exercises.getCatalogExercise(ex.id);
-      const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[cat?.equipment || 'barbell'] || 2.5;
+    // Zones fragiles touchées par cet exercice, muscle prioritaire ?
+    const sore = info.joints.filter(j => (P.pain || []).includes(j));
+    const prio = info.groups.some(g => (P.priority || []).includes(g));
+    // Rythme : 0 prudent, 1 normal, 2 ambitieux (+1 si muscle prioritaire,
+    // −1 si zone fragile, plafonné à normal pour « forme et santé »)
+    let pace = { cautious: 0, balanced: 1, ambitious: 2 }[P.pace] ?? 1;
+    if (prio) pace++;
+    if (sore.length) pace--;
+    if (P.goal === 'health') pace = Math.min(pace, 1);
+    pace = Math.max(0, Math.min(2, pace));
+
+    const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[info.cat.equipment || 'barbell'] || 2.5;
+    // Palier : % de la charge selon objectif et niveau, ajusté par le rythme
+    let pct = { strength: 0.05, hypertrophy: 0.025, recomp: 0.025, health: 0.02 }[P.goal] ?? 0.025;
+    pct *= { beginner: 1.6, intermediate: 1, advanced: 0.6 }[P.level] ?? 1;
+    pct *= [0.5, 1, 1.4][pace];
+    if (!info.compound) pct *= 0.7;                       // isolation : paliers plus fins
+    pct = Math.min(pct, 0.05);                            // jamais plus de +5 % d'un coup
+    const inc = sore.length ? minInc : Math.max(minInc, Math.round(W * pct / minInc) * minInc);
+
+    const notes = [];
+    if (sore.length) notes.push(`Zone fragile (${sore.map(j => PAIN_TXT[j]).join(', ')}) : progresse seulement si aucune douleur, sinon garde la charge.`);
+    const effortTxt = {
+      far: 'Garde environ 3 reps en réserve.',
+      close: 'Arrête-toi à 1-2 reps de l’échec.',
+      failure: info.compound ? 'Échec seulement sur la dernière série (exercice lourd) ; 1 rep en réserve avant.' : 'Tu peux aller à l’échec sur la dernière série.',
+    }[P.effort];
+    if (effortTxt) notes.push(effortTxt);
+    if (prio) notes.push('Muscle prioritaire : objectif un peu plus ambitieux.');
+    const sub = () => notes.length ? `<span class="hint-sub">${notes.join(' ')}</span>` : '';
+
+    // Toutes les séries de travail sous le bas de la fourchette : trop lourd
+    if (W > 0 && atW.length && atW.every(s => s.reps < min)) {
       const down = Math.floor((W * 0.9) / minInc) * minInc;
-      return `Dernière fois ${lastReps}${unit}, sous ta cible de ${min}. Charge trop lourde : essaie <strong>${fmt(down)} kg</strong> et vise ${N} × ${min}+.`;
+      return `Dernière fois ${lastReps}${unit}, sous ta cible de ${min}. Charge trop lourde : essaie <strong>${fmt(down)} kg</strong> et vise ${N} × ${min}+.${sub()}`;
     }
 
-    // Toutes les séries prévues faites à W au haut de la fourchette → on monte
+    // Toutes les séries prévues au haut de la fourchette à W → on monte
     if (atW.length >= N && atW.every(s => s.reps >= max)) {
-      if (W === 0) return `${N} × ${max}${unit} au poids du corps validé (${lastReps}) → ajoute du lest ou passe à une variante plus dure.`;
-      const cat = Exercises.getCatalogExercise(ex.id);
-      const minInc = { barbell: 2.5, dumbbell: 2, cable: 1.25, machine: 2.5 }[cat?.equipment || 'barbell'] || 2.5;
-      const inc = Math.max(minInc, Math.round(W * 0.025 / minInc) * minInc);
+      if (W === 0) return `${N} × ${max}${unit} au poids du corps validé (${lastReps}) → ajoute du lest ou passe à une variante plus dure.${sub()}`;
       const next = Math.round((W + inc) * 4) / 4;
-      return `${N} × ${max}${unit} à ${fmt(W)} kg validé → monte à <strong>${fmt(next)} kg</strong> (+${fmt(inc)}) et vise ${N} × ${min}+${unit}.`;
+      const restart = P.goal === 'strength' ? Math.max(min, max - 2) : min;
+      return `${N} × ${max}${unit} à ${fmt(W)} kg validé → monte à <strong>${fmt(next)} kg</strong> (+${fmt(inc)}) et vise ${N} × ${restart}+${unit}.${sub()}`;
     }
 
-    // Objectif par série : +1 sur chaque série sous le haut de la fourchette
+    // Objectif par série
     const base = atW.length ? atW : work;
-    const targets = [];
-    for (let k = 0; k < N; k++) {
-      const ref = base[k] || base[base.length - 1];
-      targets.push(Math.min(max, (ref ? ref.reps : min) + 1));
+    const prev = [];
+    for (let k = 0; k < N; k++) { const r = base[k] || base[base.length - 1]; prev.push(r ? r.reps : min); }
+    let targets;
+    if (pace === 0) {
+      // Une seule série à la fois : la première qui n'est pas au max
+      const i = prev.findIndex(r => r < max);
+      targets = prev.map((r, k) => k === i ? r + 1 : r);
+    } else {
+      targets = prev.map(r => Math.min(max, r + (pace === 2 && r <= max - 2 ? 2 : 1)));
     }
-    const note = backoff.length ? ` Garde ${fmt(W)} kg sur toutes les séries.` : '';
-    return `Objectif : <strong>${kg}${targets.join(' / ')}${unit}</strong> (dernière fois ${lastReps}).${note} À ${max} partout, la charge montera.`;
+    targets = targets.map(r => Math.min(max, r));
+    const keep = backoff.length ? ` Garde ${fmt(W)} kg sur toutes les séries.` : '';
+    if (P.goal === 'recomp') notes.unshift('En sèche, refaire pareil est déjà une réussite.');
+    return `Objectif : <strong>${kg}${targets.join(' / ')}${unit}</strong> (dernière fois ${lastReps}).${keep} À ${max} partout, la charge montera.${sub()}`;
   }
 
   const fmtN = n => String(n).replace('.', ',');
